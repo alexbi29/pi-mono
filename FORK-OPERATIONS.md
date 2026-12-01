@@ -20,13 +20,13 @@ is the entry point.
 - No telemetry: `@earendil-works/pi-telemetry` is not a dependency of `pi-ai` and is not
   distributed. `packages/ai/src/telemetry-contract.ts` is a vendored, inert copy of the
   telemetry contract subset pi-ai uses (types + no-op adapter; no network, storage, or
-  persistence). Install telemetry is disabled too: `isInstallTelemetryEnabled` always
-  returns false and `reportInstallTelemetry` is a no-op, so pi never pings
-  `pi.dev/api/report-install` and never sends attribution headers. When upstream merges
-  touch `packages/ai/src/telemetry.ts`, `packages/ai/src/types.ts`, or
-  `packages/coding-agent/src/core/telemetry.ts`, keep the imports/calls pointed at the
-  vendored/no-op versions and never add `@earendil-works/pi-telemetry` back to
-  `packages/ai/package.json`.
+  persistence). Upstream removed install telemetry (1.7.x); the fork additionally keeps
+  provider attribution off: `getClientIdentity()` in
+  `packages/coding-agent/src/core/client-identity.ts` returns `attribution: null`, so pi
+  never sends attribution headers (OpenRouter, NVIDIA, OpenCode). When upstream merges
+  touch `packages/ai/src/telemetry.ts`, `packages/ai/src/types.ts`, or `client-identity.ts`,
+  keep the imports pointed at the vendored contract, keep attribution null, and never add
+  `@earendil-works/pi-telemetry` back to `packages/ai/package.json`.
 
 ## Runner dependencies
 
