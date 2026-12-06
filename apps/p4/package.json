@@ -1,6 +1,6 @@
 {
 	"name": "@earendil-works/p4",
-	"version": "1.7.0-1",
+	"version": "1.8.0-1",
 	"private": true,
 	"description": "p4: one Pi per person (the server, its command `p4`, and the API plugins import)",
 	"type": "module",
@@ -58,16 +58,16 @@
 	},
 	"dependencies": {
 		"@base-ui/react": "1.9.0",
-		"@earendil-works/chord": "1.7.0-1",
+		"@earendil-works/chord": "1.8.0-1",
 		"@earendil-works/design-tokens": "0.1.2",
 		"@earendil-works/elanor-fonts": "0.1.0",
 		"@earendil-works/elanor-icons-react": "0.1.0",
 		"@earendil-works/elanor-react": "0.1.5",
-		"@earendil-works/pi-ai": "1.7.0-1",
-		"@earendil-works/pi-codemode": "1.7.0-1",
-		"@earendil-works/pi-durable": "1.7.0-1",
+		"@earendil-works/pi-ai": "1.8.0-1",
+		"@earendil-works/pi-codemode": "1.8.0-1",
+		"@earendil-works/pi-durable": "1.8.0-1",
 		"@earendil-works/pi-images": "0.1.1",
-		"@earendil-works/pi-schema": "1.7.0-1",
+		"@earendil-works/pi-schema": "1.8.0-1",
 		"@fontsource-variable/inter": "5.3.0",
 		"@types/react": "19.2.14",
 		"@types/react-dom": "19.2.3",
@@ -79,6 +79,6 @@
 		"ws": "8.21.0"
 	},
 	"devDependencies": {
-		"@earendil-works/pi-telemetry": "1.7.0-1"
+		"@earendil-works/pi-telemetry": "1.8.0-1"
 	}
 }
