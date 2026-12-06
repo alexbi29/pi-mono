@@ -412,10 +412,17 @@ function hasDefaultModelProvider(providerId: string): providerId is keyof typeof
 	return providerId in defaultModelPerProvider;
 }
 
-function llamaCppPostLoginGuidance(actionLabel: string, loadedModelCount: number): string {
-	return loadedModelCount === 0
-		? `${actionLabel}. No llama.cpp models are loaded. Use /llama to load a model, then /model to select it.`
-		: `${actionLabel}. Use /model to select a loaded llama.cpp model, or /llama to manage models.`;
+function llamaCppPostLoginGuidance(
+	actionLabel: string,
+	availableModelCount: number,
+): { status?: string; error?: string } {
+	return availableModelCount === 0
+		? {
+				error: `${actionLabel}. No llama.cpp models are available. Use /llama to download or load a model, then /model to select it.`,
+			}
+		: {
+				status: `${actionLabel}. Use /model to select a llama.cpp model.`,
+			};
 }
 
 type LoginProviderCompletionOption = {
@@ -1356,6 +1363,11 @@ export class InteractiveMode {
 		} = this.options;
 
 		this.showRuntimeDiagnostics(startupDiagnostics ?? []);
+
+		const keybindingsError = this.keybindings.getLoadError();
+		if (keybindingsError) {
+			this.showWarning(keybindingsError);
+		}
 
 		if (migratedProviders && migratedProviders.length > 0) {
 			this.showWarning(`Migrated credentials to auth.json: ${migratedProviders.join(", ")}`);
@@ -3686,11 +3698,11 @@ export class InteractiveMode {
 				if (event.entry.type === "custom") {
 					this.addCustomEntryToChat(event.entry);
 					this.ui.requestRender();
-				} else if (event.entry.type === "usage" && event.entry.kind === "cache_warm") {
-					this.addCacheWarmingUsage(event.entry);
-					this.ui.requestRender();
-				} else if (event.entry.type === "usage" && event.entry.kind === "turn") {
-					this.addTurnUsage(event.entry);
+				} else if (event.entry.type === "usage") {
+					// Every usage entry changes the footer's totals; cache warming has a transcript notice,
+					// and (fork) turns have the showTurnUsage line.
+					if (event.entry.kind === "cache_warm") this.addCacheWarmingUsage(event.entry);
+					else if (event.entry.kind === "turn") this.addTurnUsage(event.entry);
 					this.ui.requestRender();
 				} else if (event.entry.type === "custom_message" && event.entry.display) {
 					this.addMessageToChat(
@@ -6536,22 +6548,27 @@ export class InteractiveMode {
 		const actionLabel = authType === "oauth" ? `Logged in to ${providerName}` : `Saved API key for ${providerName}`;
 
 		const session = this.session;
+		// Matches LLAMA_PROVIDER_ID from extensions/llama/provider.ts; kept inline to avoid coupling interactive mode to the built-in extension.
+		const isLlamaCpp = providerId === "llama.cpp";
 		// Dynamic catalogs may be empty until the first authenticated network refresh.
 		const deferSelection =
 			isUnknownModel(previousModel) &&
-			hasDefaultModelProvider(providerId) &&
-			!session.modelRuntime
-				.getAvailableSnapshot()
-				.some((model) => model.provider === providerId && model.id === defaultModelPerProvider[providerId]);
+			(isLlamaCpp ||
+				(hasDefaultModelProvider(providerId) &&
+					!session.modelRuntime
+						.getAvailableSnapshot()
+						.some((model) => model.provider === providerId && model.id === defaultModelPerProvider[providerId])));
 		const finishAuthentication = async () => {
 			let selectedModel: Model<any> | undefined;
+			let selectionStatus: string | undefined;
 			let selectionError: string | undefined;
 			if (isUnknownModel(previousModel)) {
 				const availableModels = this.session.modelRuntime.getAvailableSnapshot();
 				const providerModels = availableModels.filter((model) => model.provider === providerId);
-				// Matches LLAMA_PROVIDER_ID from extensions/llama/provider.ts; kept inline to avoid coupling interactive mode to the built-in extension.
-				if (providerId === "llama.cpp") {
-					selectionError = llamaCppPostLoginGuidance(actionLabel, providerModels.length);
+				if (isLlamaCpp) {
+					const guidance = llamaCppPostLoginGuidance(actionLabel, providerModels.length);
+					selectionStatus = guidance.status;
+					selectionError = guidance.error;
 				} else if (!hasDefaultModelProvider(providerId)) {
 					selectionError = `${actionLabel}, but no default model is configured for provider "${providerId}". Use /model to select a model.`;
 				} else if (providerModels.length === 0) {
@@ -6582,6 +6599,9 @@ export class InteractiveMode {
 			if (selectedModel) {
 				this.showStatus(`${actionLabel}. Selected ${selectedModel.id}. Credentials saved to ${getAuthPath()}`);
 				void this.maybeWarnAboutAnthropicSubscriptionAuth(selectedModel);
+			} else if (selectionStatus) {
+				this.showStatus(`${selectionStatus} Credentials saved to ${getAuthPath()}`);
+				void this.maybeWarnAboutAnthropicSubscriptionAuth();
 			} else {
 				this.showStatus(`${actionLabel}. Credentials saved to ${getAuthPath()}`);
 				if (selectionError) {
@@ -6948,6 +6968,10 @@ export class InteractiveMode {
 			const modelsJsonError = this.session.modelRuntime.getError();
 			if (modelsJsonError) {
 				this.showWarning(`models.json error: ${modelsJsonError}`);
+			}
+			const keybindingsError = this.keybindings.getLoadError();
+			if (keybindingsError) {
+				this.showWarning(keybindingsError);
 			}
 			this.showStatus(
 				savedImplicitProjectTrust

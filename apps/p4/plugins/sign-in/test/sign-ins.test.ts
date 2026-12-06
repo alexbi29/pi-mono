@@ -1,11 +1,10 @@
-// The sign-ins (`sign-ins.ts`): a token authenticates as a bearer token or as a link's second
-// subprotocol, never by a cookie (none is set); a person's sign-ins list in one order, by when they were made and then
-// by id (also two made in one millisecond); a use writes its last use at most once a minute (one write for concurrent
-// uses); a revoke ends the token and has the base close the sign-in's
-// links, and refuses another person's sign-in; a cleanup's sign-outs end every sign-in of its persons; a sign-in
-// unused for 400 days ends (at its next use, at a restart, or while the server runs, its links closed); a URL token
-// works once, only for its path, and not after 60 s; the link check closes a link it signed in whose sign-in ended, and
-// leaves other authenticators' links alone.
+// The sign-ins (`sign-ins.ts`): a token authenticates as a bearer token or as a link's second subprotocol, never by a
+// cookie (none is set); a person's sign-ins list in one order, by their last use, the latest first, then by id (also
+// two used in one millisecond); a use writes its last use at most once a minute (one write for concurrent uses); a
+// revoke ends the token and has the base close the sign-in's links, and refuses another person's sign-in; a cleanup's
+// sign-outs end every sign-in of its persons; a sign-in unused for 400 days ends (at its next use, at a restart, or
+// while the server runs, its links closed); a URL token works once, only for its path, and not after 60 s; the link
+// check closes a link it signed in whose sign-in ended, and leaves other authenticators' links alone.
 
 import assert from "node:assert/strict";
 import { createHook } from "node:async_hooks";
@@ -13,32 +12,31 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
 import { BACKGROUND_CONTEXT as context, type Reference } from "@earendil-works/p4/v1";
 import { Authenticators, LinkOpened } from "@earendil-works/p4/v1/server";
+import { person } from "@earendil-works/p4/v1/testing";
 import { eventually } from "../../../test/until.ts";
-import { SignOuts, ThingsStore } from "../../things/contract.server.ts";
+import { SignOuts } from "../../things/contract.server.ts";
 import { SignIns } from "../contract.server.ts";
 import { URL_TOKEN_MS, URL_TOKEN_PARAM } from "../sign-ins.ts";
 import { request, type SignInWorld, signInWorld } from "./support.ts";
 
 let w: SignInWorld;
 let signIns: Reference<typeof SignIns>;
-let store: Reference<typeof ThingsStore>;
 
 beforeEach(async () => {
 	w = await signInWorld(context);
 	signIns = await w.host.get(SignIns, {}, context);
-	store = await w.host.get(ThingsStore, {}, context);
 });
 
 afterEach(() => w.close(context));
 
 /** A person and a sign-in of theirs: its id and token. */
 async function signedIn(name = "Ada") {
-	const person = await store.createPerson({ name, madeBy: { kind: "plugin", plugin: "test" } }, context);
+	const { id } = await person(w, { name }, context);
 	const issued = await signIns.issue(
-		{ person: { id: person, name }, provider: "test", subject: person, label: "a browser", kind: "browser" },
+		{ person: { id, name }, provider: "test", subject: id, label: "a browser", kind: "browser" },
 		context,
 	);
-	return { person, ...issued };
+	return { person: id, ...issued };
 }
 
 /** The status `/_p4/signed-in` (a route that needs a principal) answers `request`. */
@@ -126,7 +124,7 @@ describe("a sign-in's token", () => {
 		// The token itself is never presented: the idle routine ends it, and a reload keeps the base and its links,
 		// which close as on any end.
 		await eventually(
-			async () => (await reloaded.rows.ofPerson.page({ person }, 10, context)).items.length,
+			async () => (await reloaded.rows.ofPersonByLastUse.page({ person }, 10, context)).items.length,
 			(left) => left === 0,
 		);
 		assert.deepEqual(w.closed, [id]);
@@ -150,7 +148,7 @@ describe("a sign-in's token", () => {
 
 	it("issues leave no timer behind: the idle routine keeps one wait (Opus)", async () => {
 		const timers = () => process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
-		const ada = await store.createPerson({ name: "Ada", madeBy: { kind: "plugin", plugin: "test" } }, context);
+		const ada = (await person(w, { name: "Ada" }, context)).id;
 		const issue = () =>
 			signIns.issue(
 				{ person: { id: ada, name: "Ada" }, provider: "test", subject: ada, label: "a browser", kind: "browser" },
@@ -249,25 +247,25 @@ describe("a sign-in's token", () => {
 });
 
 describe("a person's sign-ins", () => {
-	it("list by when they were made, then by id: one order, also for two made in one millisecond", async (t: TestContext) => {
-		const person = await store.createPerson({ name: "Ada", madeBy: { kind: "plugin", plugin: "test" } }, context);
-		const ada = { id: person, name: "Ada" };
+	it("list by their last use, the latest first, then by id: one order, also for two used in one millisecond", async (t: TestContext) => {
+		const { id } = await person(w, { name: "Ada" }, context);
+		const ada = { id, name: "Ada" };
 		const at = Date.now();
 		t.mock.method(Date, "now", () => at);
 		const ids: string[] = [];
 		for (let i = 0; i < 6; i++) {
 			const issued = await signIns.issue(
-				{ person: ada, provider: "test", subject: person, label: `device ${i}`, kind: "device" },
+				{ person: ada, provider: "test", subject: id, label: `device ${i}`, kind: "device" },
 				context,
 			);
 			ids.push(issued.id);
 		}
-		const rows = (await signIns.rows.ofPerson.page({ person }, 10, context)).items;
+		const rows = (await signIns.rows.ofPersonByLastUse.page({ person: id }, 10, context)).items;
 		assert.deepEqual(
 			rows.map(({ id }) => id),
-			ids.toSorted(),
+			ids.toSorted().reverse(),
 		);
-		assert.ok(rows.every(({ created }) => created === at));
+		assert.ok(rows.every(({ lastUsed }) => lastUsed === at));
 	});
 });
 

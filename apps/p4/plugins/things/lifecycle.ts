@@ -1,21 +1,17 @@
-// A removed thing's `deleted` hooks (clearing what its kind and its family member keep in it, target §4, §22): a
-// persisted job of the things store, `things.retire`, started in the commit that removed the thing (`retireIn`), one
-// run per thing (its key). Its run waits until a plugin serves the kind with a member that reads the thing's
-// declaration (`untilRegistered`), then runs the hooks, the family member's first, then the family's (target §4), the
-// member and its version kept even after an uninstall; a hook that throws is tried again with backoff until it succeeds
-// (`retrying`), and a run cut off by crashes waits for new code before it runs again (`jobs.ts`). A crash or a reload
-// resumes the run (`rerun`: the hooks are safe to repeat). (A new thing's `making` runs before the commit that makes
-// it: see `make.ts`; what it prepared for an id that does not stand is cleared the same way, `retire`.) Deletion R's
-// run again after calls under way is ERNDL-1251's.
+// A removed thing's or workspace's retirement (target §4, §22): a persisted `things.retire` job started in the
+// commit that removed it (`retireIn`), one run per thing (its key). Its run waits until a plugin registers the kind
+// (`untilRegistered`), then runs its `deleted` hook and immediately clears the thing's secret rows in the same retrying
+// attempt; the kind is kept even after an uninstall. A failure retries the whole retirement with backoff, and a run
+// cut off by crashes waits for new code before it runs again (`jobs.ts`). A crash or reload resumes the run (`rerun`:
+// both operations are safe to repeat). A new thing's `making` runs before the commit that makes it (`make.ts`); what
+// it prepared for an id that does not stand is cleared by the same retirement. Deletion R's run again after calls
+// under way is ERNDL-1251's.
 
 import {
-	arr,
 	type Ctx,
 	defineJob,
-	int,
 	type JobHandle,
 	obj,
-	oneOf,
 	type P4Principal,
 	type Static,
 	type StoreSelf,
@@ -27,7 +23,6 @@ import {
 	CHAINED,
 	chainOnRestartLimit,
 	type HooksRegistry,
-	type MembersRegistry,
 	passCrashGate,
 	RetryState,
 	retrying,
@@ -35,32 +30,16 @@ import {
 	untilRegistrationChange,
 } from "./jobs.ts";
 
-/** The parts of a thing whose hooks run: its kind's (a family's) and its family member's. */
-export const HookPart = oneOf("kind", "member");
-
-/** One part of a thing whose hooks run (see `HookPart`). */
-export type HookPart = Static<typeof HookPart>;
-
 /**
- * A thing removed (or never made after its `making` started) whose parts have not cleared it yet: its kind, family
- * member and the member's declaration the thing was at (its version and fingerprint: only a member that reads it, of
- * that declaration or a newer version, clears it, target §7), and the parts whose `deleted` runs (a removed thing:
- * both; a make refused: those whose `making` started).
+ * A thing or workspace removed (or never made after its `making` started) whose kind has not cleared it yet: its id
+ * and its kind (a thing kind or a workspace kind).
  */
-export const RetireArgs = obj({
-	thing: str(),
-	kind: str(),
-	familyMember: str(),
-	memberVersion: int(),
-	memberFingerprint: str(),
-	parts: arr(HookPart),
-	...CHAINED,
-});
+export const RetireArgs = obj({ thing: str(), kind: str(), ...CHAINED });
 
 /** What a `things.retire` run clears (see `RetireArgs`). */
 export type RetireArgs = Static<typeof RetireArgs>;
 
-/** A removed thing's delete hooks, one run per thing (see the file's head). */
+/** A removed thing's retirement, one run per thing (see the file's head). */
 export const Retire = defineJob("things.retire", {
 	version: 1,
 	args: RetireArgs,
@@ -69,34 +48,30 @@ export const Retire = defineJob("things.retire", {
 	persist: { resume: "rerun" },
 });
 
-/** A part's `deleted` hook, as a registration offers it now. */
+/** A kind's `deleted` hook, as its registration offers it now. */
 export type Deleted = NonNullable<ServerHooks<unknown>["deleted"]>;
 
 /**
- * What clears a part of a removed thing now: its `deleted` hook, none (the part declares no hook), or a wait (no plugin
- * registers the kind, or no member that reads the thing's declaration is installed).
+ * What clears a removed thing now: its kind's `deleted` hook, none (it declares no hook), or a wait (no plugin
+ * registers the kind).
  */
 export type DeleteOf =
 	| { readonly kind: "hook"; readonly deleted: Deleted }
 	| { readonly kind: "none" }
 	| { readonly kind: "wait" };
 
-/** The parts' order of a delete: the family member's first, then the kind's (the reverse of `making`'s order). */
-const DELETE_ORDER: readonly HookPart[] = ["member", "kind"];
-
-/**
- * What the lifecycle reads of the store: the registries, the hooks a row's parts have now, the process's incarnation.
- */
+/** What the lifecycle reads of the store: registered hooks, secret retirement and the process incarnation. */
 export type LifecycleStore = {
 	readonly hooks: HooksRegistry;
-	readonly members: MembersRegistry;
-	/** What clears `row`'s part `part` as registered now (see `DeleteOf`). */
-	deleteOf(row: RetireArgs, part: HookPart): DeleteOf;
+	/** What clears `row` as registered now (see `DeleteOf`). */
+	deleteOf(row: RetireArgs): DeleteOf;
+	/** Retires every secret controlled by `thing`, after its kind's delete hook. Safe to repeat. */
+	retireThingSecrets(thing: string, context: Ctx<P4Principal>): Promise<void>;
 	/** The incarnation of this process (the store's own context's, `incarnationOf`). */
 	incarnation(): string;
 };
 
-/** Starts a removed thing's delete hooks: in a transaction, with its commit, or on its own. */
+/** Starts a removed thing's retirement: in a transaction, with its commit, or on its own. */
 export type Lifecycle = {
 	/** In `tx`: the run starts with its commit (both or neither). */
 	retireIn(tx: Tx, row: RetireArgs): void;
@@ -106,31 +81,24 @@ export type Lifecycle = {
 
 /** Declares the things store's `things.retire` job on `self` (see the file's head). */
 export function serveLifecycle(self: StoreSelf<P4Principal>, store: LifecycleStore): Lifecycle {
-	const { hooks, members } = store;
+	const { hooks } = store;
 	const job: JobHandle<RetireArgs, unknown, unknown> = self.job(Retire, {
 		run: async (row, ctx) => {
-			await passCrashGate(
-				row.crashedIn,
-				(gate) => untilRegistrationChange(hooks, members, row.kind, row.familyMember, gate),
-				ctx,
-			);
+			await passCrashGate(row.crashedIn, (gate) => untilRegistrationChange(hooks, row.kind, gate), ctx);
 			await retrying(
-				`things: the delete hook of ${row.kind} for ${row.thing}`,
+				`things: the retirement of ${row.kind} ${row.thing}`,
 				async (once) => {
-					// Each part's hook looked up as it is called: a plugin may reload during the one before.
-					for (const part of DELETE_ORDER) {
-						if (!row.parts.includes(part)) continue;
-						const now = await untilRegistered(
-							hooks,
-							members,
-							() => {
-								const found = store.deleteOf(row, part);
-								return found.kind === "wait" ? undefined : found;
-							},
-							once,
-						);
-						if (now.kind === "hook") await now.deleted(row.thing, once);
-					}
+					// The hook looked up as it is called: its plugin may reload meanwhile.
+					const now = await untilRegistered(
+						hooks,
+						() => {
+							const found = store.deleteOf(row);
+							return found.kind === "wait" ? undefined : found;
+						},
+						once,
+					);
+					if (now.kind === "hook") await now.deleted(row.thing, once);
+					await store.retireThingSecrets(row.thing, once);
 				},
 				ctx,
 			);

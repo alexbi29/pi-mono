@@ -8,7 +8,7 @@
 
 import assert from "node:assert/strict";
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { access, chmod, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -34,7 +34,7 @@ type Ran = { readonly code: number; readonly out: string };
  * failed (or a mutated server that does not obey `p4 stop`) leaves nothing behind, and no other process is hit.
  */
 async function homeOf(t: TestContext) {
-	const home = await mkdtemp(join(tmpdir(), "p4-home-"));
+	const home = await realpath(await mkdtemp(join(tmpdir(), "p4-home-")));
 	const p4 = async (...args: string[]): Promise<Ran> => {
 		try {
 			const env = { ...process.env, HOME: home };
@@ -384,7 +384,7 @@ describe("the p4 command", { concurrency: true }, () => {
 		t.after(() => guard.release());
 		const failed = await p4("--port", "0");
 		assert.equal(failed.code, 1, failed.out);
-		assert.match(failed.out, /did not start; see .*server\.log/);
+		assert.match(failed.out, /did not start: it exited; see .*server\.log/);
 		assert.match(
 			await readFile(join(dataDir, "logs", "server.log"), "utf8"),
 			/supervisor: could not take .*supervisor\.sock: .*take guard of .*supervisor\.sock stayed held for 10 s/,
@@ -506,7 +506,7 @@ describe("the p4 command", { concurrency: true }, () => {
 		for (const _ of [1, 2]) {
 			process.kill(pid, "SIGKILL");
 			const old = pid;
-			pid = (await eventually(pids, (found) => found.pid !== old, 30_000)).pid;
+			pid = (await eventually(pids, (found) => found.pid !== old)).pid;
 		}
 		const log = await readFile(join(dataDir, "logs", "server.log"), "utf8");
 		const said = [
@@ -546,7 +546,7 @@ describe("the p4 command", { concurrency: true }, () => {
 			blocker.exec("ROLLBACK");
 			blocker.close();
 		}
-		const after = await eventually(pids, (found) => found.pid !== pid, 20_000);
+		const after = await eventually(pids, (found) => found.pid !== pid);
 		assert.equal(after.supervisor, supervisor);
 		const log = await readFile(join(dataDir, "logs", "server.log"), "utf8");
 		assert.match(log, /storage_failed/);
@@ -593,13 +593,11 @@ describe("the p4 command", { concurrency: true }, () => {
 		await new Promise<void>((resolve) => busy.listen(0, "127.0.0.1", resolve));
 		try {
 			const port = (busy.address() as { readonly port: number }).port;
-			const started = Date.now();
 			const failed = await p4("--port", String(port));
 			assert.equal(failed.code, 1);
-			assert.match(failed.out, /did not start/);
-			// The start's own time is 30 s (`bin.ts`): ending before it is the early end this case is about. Half of it, as
-			// before, failed under four suites at once on a busy machine (16 s).
-			assert.ok(Date.now() - started < 30_000, `took ${Date.now() - started} ms`);
+			// The early end names the exit; waiting out the start's 30 s names the time (ERNDL-1412: an upper bound on the
+			// elapsed time, 15 s, then 30 s, failed under four suites at once on a busy machine).
+			assert.match(failed.out, /did not start: it exited; see /);
 		} finally {
 			busy.close();
 		}

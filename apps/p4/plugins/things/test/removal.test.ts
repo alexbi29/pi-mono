@@ -1,7 +1,7 @@
 // A workspace's removal (`removal.ts`, `tree.ts`'s `cut` and `clear`; target §8): its line goes in one commit (the
-// subtree gives nothing from then on), the rest in background commits, one workspace each; every kind's and family
-// member's `workspaceGone` is told for each, retried until it succeeds, also after a restart of the store; a family
-// member uninstalled meanwhile is not told later (the hooks registered when a workspace goes run, then its gone row
+// subtree gives nothing from then on), the rest in background commits, one workspace each; every kind's and workspace
+// kind's `workspaceGone` is told for each, retried until it succeeds, also after a restart of the store; a kind
+// uninstalled meanwhile is not told later (the hooks registered when a workspace goes run, then its gone row
 // drops); each hook is looked up as it is called (a plugin reloaded while an earlier hook runs is told by its new
 // code); Pi is never removed.
 
@@ -9,11 +9,11 @@ import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, defineFacet, type Reference, until } from "@earendil-works/p4/v1";
 import { eventually } from "../../../test/until.ts";
-import { Gives, ThingHooks, ThingsStore } from "../contract.server.ts";
+import { Gives, KindHooks, ThingsStore } from "../contract.server.ts";
 import type { Source } from "../contract.ts";
 import { defineThing } from "../kind.ts";
-import { thingFamilyMemberServer, thingServer } from "../thing-server.ts";
-import { DEVICES, NO_REMOTE, REMOTE, Remote } from "./devices.ts";
+import { thingServer } from "../thing-server.ts";
+import { TreeWrites } from "../tree.ts";
 import { Board, LEAF, TestLeaf } from "./kinds.ts";
 import { THINGS, type World, world } from "./world.ts";
 
@@ -36,9 +36,9 @@ beforeEach(async () => {
 
 afterEach(() => w.close(context));
 
-/** A workspace of family member `familyMember` under `parent`. */
-const space = (parent: string, name: string, familyMember = "things.plain") =>
-	store.make({ kind: "things.workspace", familyMember, workspace: parent, name, input: {}, by: BY }, context);
+/** A workspace of workspace kind `kind` under `parent`. */
+const space = (parent: string, name: string, kind = "things.plain") =>
+	store.makeWorkspace({ kind, workspace: parent, name, input: {}, by: BY }, context);
 
 describe("a workspace's removal", () => {
 	it("cuts the line in one commit: the subtree gives nothing at once; the rest goes in the background", async () => {
@@ -79,26 +79,25 @@ describe("a workspace's removal", () => {
 		await eventually(
 			() => LEAF.gone,
 			(gone) => gone.includes(s1),
-			5000,
 		);
 		await eventually(
 			() => w.runs("things.gone"),
 			(count) => count === 0,
-			5000,
 		);
 	});
 
-	it("tells a family member uninstalled meanwhile nothing later: a workspace gone without it is not its", async () => {
+	it("tells a kind uninstalled meanwhile nothing later: a workspace gone without it is not its", async () => {
 		const gone: string[] = [];
-		const remote = defineFacet((host) =>
-			thingFamilyMemberServer(host, Remote, {
-				connect: async () => "",
-				describe: async () => "",
+		const Later = defineThing("test.later", { version: 1, ticks: { use: { label: label("use") } } });
+		const later = defineFacet((host) =>
+			thingServer(host, Later, {
+				implement: () => ({}),
 				workspaceGone: async (workspace) => void gone.push(workspace),
 			}),
 		);
+		const none = defineFacet(() => {});
 		await w.close(context);
-		w = await world(context, [DEVICES, { name: REMOTE.name, facet: remote }]);
+		w = await world(context, [{ name: "test-later", facet: later }]);
 		store = await w.host.get(ThingsStore, {}, context);
 		pi = (await store.workspaces.children.page({ parent: "" }, 1, context)).items[0]!.workspace;
 		const early = await space(pi, "Early");
@@ -107,14 +106,14 @@ describe("a workspace's removal", () => {
 			() => gone,
 			(told) => told.includes(early),
 		);
-		await w.reload(REMOTE.name, context, NO_REMOTE);
+		await w.reload("test-later", context, none);
 		const team = await space(pi, "Team");
 		await store.removeWorkspace({ workspace: team }, context);
 		await eventually(
 			() => w.runs("things.gone"),
 			(count) => count === 0,
 		);
-		await w.reload(REMOTE.name, context, remote);
+		await w.reload("test-later", context, later);
 		assert.deepEqual(gone, [early]);
 	});
 
@@ -152,7 +151,7 @@ describe("a workspace's removal", () => {
 			await store.removeWorkspace({ workspace: team }, context);
 			await entered.promise;
 			// The new code registers as its contributor object activates, after the reload: the first hook still runs.
-			const hooks = await w.host.registry(ThingHooks, context);
+			const hooks = await w.host.registry(KindHooks, context);
 			const old = hooks.value.get(Second.name)?.value;
 			await w.reload("test-second", context, second("new"));
 			await until(hooks, (now) => now.get(Second.name)?.value !== old, context);
@@ -166,6 +165,49 @@ describe("a workspace's removal", () => {
 			// A failed case leaves no hook hanging over the close.
 			release.resolve();
 		}
+	});
+
+	// Opus, ERNDL-1343 round 1: the sweep finds what is left below by parent, deepest first (it keeps no path).
+	it("clears a workspace after everything below it, the cut one last", async (t) => {
+		const cleared: string[] = [];
+		const clear = TreeWrites.prototype.clear;
+		t.mock.method(
+			TreeWrites.prototype,
+			"clear",
+			function recorded(this: TreeWrites, ...args: Parameters<typeof clear>) {
+				cleared.push(args[2]);
+				return clear.apply(this, args);
+			},
+		);
+		const team = await space(pi, "Team");
+		const inner = await space(team, "Inner");
+		const deep = await space(inner, "Deep");
+		const s1 = await space(deep, "s1", TestLeaf.name);
+		const s2 = await space(inner, "s2", TestLeaf.name);
+		const at = (id: string) => cleared.indexOf(id);
+		// Each workspace with one below it: cleared before it is out of order (what a mutant's sweep would do first).
+		const pairs = [
+			[deep, s1],
+			[inner, deep],
+			[inner, s2],
+			[team, inner],
+		] as const;
+		const outOfOrder = () =>
+			pairs.some(([above, below]) => at(above) >= 0 && (at(below) < 0 || at(below) > at(above)));
+		await store.removeWorkspace({ workspace: team }, context);
+		await eventually(
+			() => cleared.length,
+			() => at(team) >= 0 || outOfOrder(),
+		);
+		assert.ok(
+			[s1, s2, deep, inner, team].every((id) => at(id) >= 0) &&
+				at(s1) < at(deep) &&
+				at(deep) < at(inner) &&
+				at(s2) < at(inner) &&
+				at(inner) < at(team) &&
+				at(team) === cleared.length - 1,
+			`the sweep clears a workspace after everything below it, the cut one last: ${cleared.join(" ")}`,
+		);
 	});
 
 	it("refuses Pi", async () => {

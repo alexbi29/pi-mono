@@ -1187,6 +1187,7 @@ validation and copies the v2 kernel added around Delta.
   reading: 23.4 MiB, RSS +121 MB in 15 s). IPC `send()` returns false from about 64 KB yet 623k sends cost +1,035 MB;
   its callback acknowledges the write, not the handler. Rules:
   - At most K=2 unacked `bound`/`state` messages per link; the consumer sends a small `ack` after applying each one.
+    (**Superseded in part** by "Answers go past the window": a hold's first `bound` goes past K, counted.)
   - Ops queued meanwhile are merged per hold; a snapshot replaces them only when the merged ops exceed the member's
     value size (2,000 appends: 46,024 B one by one, 26,021 B merged, 8,035 B as a snapshot; but a member with 500 KB
     of history would cost 508,035 B as a snapshot).
@@ -1430,8 +1431,10 @@ validation and copies the v2 kernel added around Delta.
   the next code point after its last (portable); `substr` offsets count code points; a SQLite file must use the UTF-8
   encoding (checked at open). The guide states the rule: store order differs from JS `sort()` only for U+E000-U+FFFF
   against characters above U+FFFF; sort store text with `compareText`, page with the store's cursors, use `prefix()`,
-  cut strings with `[...s].slice()` or `toWellFormed()`. Durable's strings in `StoreStorage` (`requestId`, kinds) keep
-  Durable's JSON encoding in indexed columns, so Durable stays lossless. Rejected: CESU-8 in `TEXT` (a read path of
+  cut strings with `[...s].slice()` or `toWellFormed()`. Durable's strings in `StoreStorage` (request IDs, kinds, document keys) are
+  plain text too (**superseded in part**, 2026-12-01, PR #12682; until then they kept Durable's JSON encoding): Durable
+  replaces a document key's lone surrogates where the key comes in, and refuses NUL, an empty request ID or key, and a
+  kind or request ID that is not well-formed. Rejected: CESU-8 in `TEXT` (a read path of
   special cases on best-effort SQLite behaviour; Postgres refuses it), CESU-8 in a BLOB, keeping W8.
 - **Slice 6 is split (owner, 2026-10-26):** 6a, the store with Chord's persisted documents and tables (backends,
   tables, query runner, writes, commit queue, outbox, documents engine, index definitions, migrations, export and
@@ -1653,8 +1656,8 @@ validation and copies the v2 kernel added around Delta.
   `defineTable`s, writes them with `put` (Durable replaces complete records), and reads them with the store's queries;
   the outbox, export, import, the applier and later `evolveTable` versions handle them as every table. The partial
   head index becomes a table `entry_heads` (one row per entry with a head; build, 2026-10-27, faster than an index on
-  `(conversation_id, has_head, id)`); indexed strings that must stay lossless keep
-  Durable's JSON encoding.
+  `(conversation_id, has_head, id)`); indexed strings are plain text (**superseded in
+  part**, 2026-12-01, PR #12682: they kept Durable's JSON encoding until then).
 - **Slice 6b D3: one id counter per store (owner, 2026-10-27: "a"):** the store's counter (`next_document_id`, renamed
   `next_id`; the archive manifest's `nextDocumentId` becomes `nextId`) numbers every id in the store: Durable's
   `mintId` (conversations, entries, tasks, submissions, documents) takes from it in memory, explicit ids in Durable's
@@ -4651,3 +4654,265 @@ Everything else from earlier lists is decided (see the entries above and `packag
   language or theme pick once), so one rule: old picks are never read again and age out under the bound. Rejected: an
   order list beside the picks (a splice per choice); the `{` carve-out; migrating old entries (they can't be told
   apart from a custom JSON key).
+
+## A replacement gets the object's current members (ERNDL-1358, owner, 2026-12-01)
+
+- **The problem:** a removed method is served to older holders by the provider's replacement in `accepts`, which Chord
+  called as `call(args, ctx)`: it had the caller's arguments and the call's context, nothing of the object it runs on.
+  `accepts` is passed to `host.serve` beside the factory, not built by it, so a replacement cannot close over an
+  object's state. For an object of which there is one per thing (one `MachineV2` per machine), the replacement of
+  `exec` could not reach that machine's `run`; removing a method was unimplementable for such objects (a kind or an
+  interface removing a method, ERNDL-1346).
+- **Taken: `call(args, ctx, current)`.** `current` is the object's current methods and state members as its factory
+  returned them for the caller (`grantedImplementation`'s object: the given members it was granted), typed by the
+  current version with given members optional. It is the attempt's own object, so a per-object replacement reaches its
+  object, and a replacement started before a restart finishes on the old instance's members, as a handler does. Calls
+  through it are the provider's own code: no admission, argument check or call count (the call's grant check of the
+  old method ran first). Same on this host and over a link: the replacement always runs in the provider's attempt.
+- **The context is the call's:** the factory's methods run with the handler's `Ctx`, and the direct call builds none,
+  so `call` is generic in its context, `<X extends Context>(args, ctx: X, current)`, with `current`'s methods taking
+  `X`: a replacement passes its own `ctx` on, and another context (`withCancel(ctx).context`) is a type error, which
+  at runtime would lack the handler's `trace` and `get`. Type-only. Rejected: typing `ctx` as the handler's `Ctx<P>`
+  (`AcceptsTable` would take the principal type, and a facet host typed by its principal would no longer pass where
+  one typed by the base principal is asked for).
+- **An absent member is absent:** the object a grant exposes has a shared empty prototype of no members, so a given
+  method named `toString` not granted reads `undefined`, not `Object.prototype.toString`; it stays a fast object, as
+  one made by `{}` (`Object.create(null)` would make a dictionary-mode object). The prototype is frozen: every
+  projection shares it. A method without
+  arguments is wrapped outside the member check, whose scope a wrapper made there kept, and with it the factory's
+  whole returned object, for the attempt's life (found by this item's GC test).
+- **Methods and state, nothing else:** state too, so a method removed in favour of a state member is served by reading
+  it (`current.notes.value`); events, keyed, `queries` and ordered members stay out of the type (a replacement serves
+  a method; nobody needs them there). Rejected: methods only (that case could not be served); the whole implementation
+  typed (surface nobody uses).
+- **Kept only where needed:** an attempt keeps the object only when its provider has a replacement (`Provider.replaces`,
+  recorded once per binding from its dispatch table), in its rarely used fields; every other attempt keeps nothing more.
+  Rejected: keeping it on every attempt (a pointer and, for a type with given members, the exposed object on every
+  per-thing object, for a feature few providers use).
+- **One rule for an older holder's grant (owner):** "A tick of the holder's version counts as granted only when every
+  member it gives there is. A member removed since counts as granted when a tick that gave it is granted." Two gaps it
+  closes. A removed method a tick gave was refused `forbidden` to every older consumer, and its replacement never ran
+  (the same for a removed given state member's mapping): given members were granted by name under the current grant,
+  which a removed member is in none of. And a member moved to another tick left the older tick listed without it
+  (v1's `work` gave `exec`, v2's `run` gives it: a v1 holder granted `work` alone was shown `work` and no `exec`, so
+  code narrowing by ticks found the member missing). Applied alike by `grantedAt`, the hold's names and `bound.granted`
+  on the wire, the call's and the state member's grant checks, and a reference's last values. Rejected: documenting
+  that only a plain method's replacement runs (every p4 kind gives its methods by ticks, so removing one would be
+  unservable); granting a moved member through the older tick (it would override the provider's newer decision to put
+  it under another tick).
+
+## Cached tables (ERNDL-1354, 2026-12-01; the access model's plan, approved after five review rounds)
+
+- **The problem:** p4's things layer answers who sees what over a handful of small tables, live, for every screen and
+  admission. It hand-built the cache: an asynchronous loader with its own queue, a whole re-read of a workspace after
+  every commit from touched sets every write fills by hand (6,067 rows, 22 ms, for one write in a wide workspace; a
+  write that forgot to fill its set reached nobody), and its own eviction. Other plugins with rule-decided lists would
+  each build it again.
+- **Chord keeps the rows, the commit step keeps them current:** `self.cache(table, spec)`; the step names the changed
+  keys itself (a keyed write its key, a bulk write the keys of its condition, selected in the step before it runs), so
+  no write reports what it changed.
+- **Indexes are declarations over the row's own columns, never functions** (`byEq`, `byPrefix`, with `where` on the
+  row's own columns). A function could read another table untracked, so a change there would leave the index stale,
+  and it cannot be loaded from disk by one index read (the residency item loads every index by its SQL read). Chord
+  refuses a function, a column the cache does not hold, and a form no table index mirrors. Membership across tables is
+  the queries served from memory's (`within`), not an index's.
+- **Named "indexes"** (Mario): the plan's "drawers" are in-memory copies of a table's declared SQL indexes, so they
+  are a cache's `indexes` and read with `index(name)`.
+- **Named `byEq` and `byPrefix`,** not `eq` and `prefix`: those are the query condition builders; one function with
+  two jobs, told apart by its argument's type, was refused. `byPrefix` files at `/`, fixed: paths end their parts with
+  it; the separator is no option until a case needs another.
+- **Ordered indexes are `byEq` only:** SQLite serves an equality range in an index's order, but a prefix range ordered
+  by another column sorts in a temporary B-tree (measured with `EXPLAIN` in the plan's review); a walk under a prefix
+  merges the ordered entries of the parents it holds. One direction per ordered index, as SQL indexes and ordered
+  members have it.
+- **Read-back by key, not a JavaScript evaluator:** an `update` with an expression (`concat`, `replacePrefix`, `add`)
+  is read back from the step's transaction after the writes, so the database decides the stored values (no second
+  evaluator, as the skip test). Cost: one keyed read per changed key of a cached table; none for an `update` of no
+  cached column.
+- **Adopted after `COMMIT`, through a group's overlay before:** a group's later steps and step checks read the earlier
+  steps' changes from an overlay held per backend transaction, as list windows hold a group's run; memory adopts
+  commit by commit, inside the commit's batch, so a cache never shows half a commit and a rolled-back group adopts
+  nothing.
+- **Step checks replace a plugin's own queue:** `tx.check((read) => …)` runs before the commit's writes against the
+  adopted caches plus the overlay. Any throw refuses the commit with that error and the object stays live; Chord has no
+  `refuse` helper (a plugin throws its own, p4 one with a message as data). Inside a check, caches are read through
+  `read` (an own cache read directly shows the adopted state).
+- **`cached` members** carry the caches to other plugins on the host: a read handle resolved at each read through the
+  reference's binding, readable only through a check's `read` (and, next, the queries served from memory), so nobody
+  builds an untracked dependency on another plugin's facts; no facade re-exposes one.
+- **Memory:** text values of the key and indexes are interned with counts, one interner per owner (an attempt's
+  caches share it: the things layer's tables hold the same workspace, thing and party ids, and a pool per table cost
+  about 85 bytes per id per extra table), and keys of several columns are texts of short numbers (the prototype: 866
+  to 200 bytes per tick row from interning, 332 to 262 from short keys); numbers only grow, so a key of a released value
+  never names another row. Order columns are not interned (they form no key, so a shared string would save only their
+  duplicated text). `host(...)` columns are not cached (an
+  address object per row); a `json(...)` column only when listed. The activation loads 1,000 rows per statement inside
+  one turn of the commit queue (bounded transient memory, every row read), each ordered entry sorted once at the end
+  (key order is not the entries' order: filing one by one shifted n(n-1)/2 slots), and registers only if its attempt
+  is still live; a restart's successor loads afresh.
+- **A prefix within equality** (`byPrefix(column, { eq })`): the access model's members by path and party (who is put
+  in where under a workspace) need a prefix range within one party; one `byEq` per party, or a `where` per party, would
+  be a declaration per value. Read as the prefix then the `eq` values, mirrored by a table index on the `eq` columns
+  then the prefix column.
+- **No move when nothing an index reads changed:** an adoption replaces a row in place when its entries and its place in
+  an ordered entry are unchanged, and shifts only the slots between its places when it moves within an ordered entry.
+  Refiling every change moved about 2n slots per ordered index for an edit of a column no index reads.
+- **The facts declare the forms:** `cachedFacts({ name: { row, key, indexes?, ordered? } })`, with the owner's own
+  forms. Rows only left another plugin's reads of the owner's indexes untyped and unchecked, and an owner renaming an
+  index changed no fingerprint (its readers failed at the read instead of waiting `contract_mismatch`). The member check
+  compares the key and each declared form by name; the owner may keep more indexes of its own.
+- **A read handle has no reads of its own:** a holder's `ref.facts.links` is resolved only by a step check's `read`
+  (and the queries served from memory); a read API that throws outside them would be one more thing to refuse. Its
+  types expose nothing; from untyped code a call is a `TypeError`.
+- **Checks are synchronous:** a check runs inside the commit step; a promise returned would read after the step. Its
+  callback's return type admits no promise, and a promise from untyped code refuses the commit `invalid/args`.
+- **The feed after every cache adopted:** a commit changing two cached tables adopts both, then tells both, inside its
+  batch: a subscriber reading the other table sees the commit whole.
+
+## A list read whole (ERNDL-1411, 2026-12-02; the main session's decision for the owner)
+
+- **The problem:** a screen that shows every row (a tree's level, a notebook's notes, a picker filtered on the page)
+  is a list with no end, a state every window already has ("all rows while it has none"), but the declaration could
+  only say it as a number, `{ first: Number.MAX_SAFE_INTEGER }`: a page size meaning "no page", and for a SQL window
+  page arithmetic past the safe integers.
+- **Taken: `self.list(name, source)` without options reads the whole list**, returning `WholeList<T>`, `{ value }`.
+  The member stays `listOf(Row)`, every list rule stays. Rejected: the number behind a named constant (a number
+  standing in for a rule); a new member form or reader (a followed array over the source: a second mechanism with its
+  own demand, failure and restart rules for the same rows).
+- **SQL named queries take it.** Its first run reads every matching row; a commit follows its written rows by key and
+  a bulk write runs it whole, as for any window. That is the cost of a paged list after `more` loaded every row, a
+  state allowed already; its memory (every row stored, keyed and decoded) is stated in design §11. Rejected: refusing
+  it over SQL (one API split by source for no saving: a huge `first` gives the same window).
+- **No `more`.** The handle has none, so nothing can ask a page of a list that has nothing behind it. Rejected: a
+  `ListHandle<T>` whose `more` resolves at once (a method that never does anything).
+- **No kept end, both ways.** A whole list always opens whole (an end kept by paged code before it would cut it), and
+  its object keeps no end for it from its declaration (also when it never shows a value: never followed, a failed first
+  read), so a paged successor opens a first page. Rejected: keeping "no end", which a paged successor would open
+  through, showing every row with a page size asked for; forgetting a paged end only once the whole list shows a value
+  (one that never does left that end to the next paged successor).
+- **Live queries keep their required `first`:** a live query runs again whole on every commit that can change it, and
+  the bound is what keeps that cheap.
+
+## Answers go past the window (ERNDL-1477, 2026-12-03; the owner: "i want this fixed with super high priority ... we can modify that as well", and after five review rounds "we can't break such chord basics": cut back to the first answer, design first)
+
+- **The problem:** the window (decision "Flow control: an ack-clocked window", K = 2) held back every `bound` and
+  `state` alike. A page opening a view sends several holds; their bindings filled the window and the third waited a
+  round trip for an `ack`. Measured at 100 ms per round trip (perf-open, 2026-12-03): picking a workspace from the
+  switcher (6 holds, 4 follows) bound at 216, 232 and 317 ms and showed its lists' rows at 335, 421 and 437 ms: two
+  round trips of 451 ms waiting for acks; a cold deep link three of 768 ms.
+- **Taken: a hold's first `bound` goes past the window; everything else is the window as it was.** The first `bound`
+  answers a `hold` the consumer sent: it goes at the end of the turn its object went live for it, with every hold of
+  the origin binding for the first time in that turn, after the origin's waiting state (as a call's answer does),
+  counted and acknowledged like any other message; a relay forwards it after its own waiting state, as a call's answer.
+  Whether a binding is the first is decided where the `hold` arrives. A `hold` that names its follows (`hold.follows`,
+  ERNDL-1242; p4's pages send them from ERNDL-1476 on) gets those members' values in that `bound`. Commits, rebindings
+  and the first values of members followed later keep the window, its folding and its turns unchanged.
+- **A relay's re-hold carries `rebind`** (protocol 5): once a `bound` for a relayed hold was forwarded downstream, even
+  empty, every later upstream `hold` of it (a route admitting it again, the path's next link after a drop) is marked,
+  and the provider binds it as a rebinding under its window: one client `hold`, one answer. The relay decides nothing
+  about any window; it records only that it forwarded a `bound`.
+- **A relay forwards a filtered `bound` or `state` empty** (round 7, Astra): a first `bound` whose downstream hold was
+  released while it travelled left no entry, and the relay acknowledged it at once; behind a relay upstream that `ack`
+  credited that relay's oldest message of the origin, another provider's, which then pushed a third message past its
+  window. As for filtered events, the message is now forwarded with no entry and its sender kept in the FIFO, so the
+  downstream's acks, in order, stay the only credit (no new mechanism). Such an empty first `bound` still spends the
+  hold's answer (round 8, Astra): its provider sent it past the window, so the relay marks every later re-hold
+  `rebind`; else a route that denies and admits the hold again while each answer travels would buy one more answer
+  per cycle, with no ack. Only a `bound` from the link the hold is held on, or on which a denial released it (the
+  path's fence record), answers it (round 9, Astra): one from another link answers an earlier hold of the id,
+  released, and had marked a replacement on another worker answered, whose own first `bound` then skipped the relay's
+  waiting state. No new state: the hold's upstream link and the path's fence record say it.
+- **Invariants** (design §3, each with its tests): order (no answer overtakes the waiting state, at the provider and at
+  each relay), bound (per hop at most two messages past the window per client `hold`: its group's waiting state and
+  `bound`; input checked before any work; no state per member or past the turn), fairness (pushes keep the window and
+  its turns), linear cost (an ack of a relayed `bound` passes once over the pending calls; one answer microtask per
+  turn).
+- **Rejected:** batching first bindings per turn alone (the measured holds bind in different turns: still the stall);
+  a larger K (a number with no reason, more stale state buffered for a slow consumer); every `bound` outside the window
+  (reload rebinding storms and admission flaps without backpressure); a byte window or credit messages (decision "Flow
+  control: an ack-clocked window").
+- **Rejected after five review rounds** (the history is in ERNDL-1477 and its reviews): sending more kinds past the
+  window, each needing a classification made at send time with state across turns or hosts. Fresh starts as answers
+  (round 3 found one a rebinding produced passing K; round 4 a follow before the snapshot losing it; round 5 the
+  remembered follows quadratic on unchecked input); rebindings of one turn grouped by a turn-end flag (round 4: an ack
+  split them; round 5: an older group starved); pacing readmissions at the relay (round 2: it could not know the
+  worker's turns, mistook forwarded for answered, kept a closed link, walked its FIFO on acks). Each was a patch on
+  state the window's scheduler did not know; the cut-back keeps only the one answer the latency needs, with written
+  invariants. What it gives up: rows of a `follow` sent after its hold bound wait under the window, up to a round trip
+  when two messages are unacknowledged (a member the hold names, a list paused on a live object included, comes in its
+  first `bound`, which waits for its first outcome, when its hold binds the live instance at the object's own version:
+  ERNDL-1476's follow sets); a worker's re-holds after an upstream drop bind as before (two at once, the rest at the
+  next slot).
+
+## A hold declares its follow set (ERNDL-1476, 2026-12-03; the owner: no derived follow sets, the holder declares them; after seven review rounds, cut back to the common case)
+
+- **The problem:** a followed member runs and crosses the link only while something follows it, and `watch` on a
+  reference that is not live yet waits for its first values before it follows. A page holding a notebook and watching
+  its list sent `hold`, waited for `bound`, then sent `follow` and waited again: two round trips where one would do
+  (measured at 100 ms per round trip, perf-open, 2026-12-03: a notebook from its row 3 round trips, Back 1-2).
+- **Taken: the hold names the members its holder reads.** `host.hold(Type, params, context, { follow })` and
+  `host.get` (`HoldOptions<C>`, `FollowedName<C>`, or `"all"`); the reference follows them for its life as a lease
+  taken before it is placed, the `hold` names them (`hold.follows`, no wire change) and its object counts them as any
+  followed member. `followMembers(ref, members | "all")` adds names to a held reference later; a name that is no
+  followed member throws `invalid/member`. Rejected: a lease sent as its own `follow` right after the hold (an ordered
+  link may deliver it after the provider answered the hold, so the reference went live without the member); a follow
+  set derived from what a view watched (the holder declares what it reads; nothing guesses); a `keepFollowing` option
+  (a page's held entry owns its holders' follows until it is released).
+- **The first answer waits for them in the common case only:** when the holder binds the object's live instance at the
+  object's own version and fingerprint, the reference is hydrated only once each declared member has its first outcome
+  (a value, a failure, or a member its grant lacks), and over a link the provider's `bound` waits likewise and carries
+  them. The wait observes the members (`FirstOutcomes`, a dependent until their first change) and ends at their first
+  outcome or when their instance detaches, the one point every path retiring an instance goes through. Rejected after
+  seven review rounds: the same wait during a restart's drain, a rollback or through a version mapping, which needed
+  demand counted per (holder version, member) across draining and successor attempts and found new holes each round,
+  several also on main. Those holders bind as without a follow set, their members coming by their own start; that part
+  is ERNDL-1490 (promised members during a drain, a rollback or a version mapping), with round 7's cases as its spec.
+- **Where it holds, said plainly:** over a link a reference with a follow set is never live without its declared
+  members (the consumer waits for each replica's first outcome, also when the provider bound at once). On the object's
+  own host outside the common case the reference is live at once and its declared members read `not_ready` until their
+  start. Rejected: waiting locally there too (it needs the version-mapped sources ERNDL-1490 builds). Page code always
+  holds over a link, so pages see the first rule.
+- **Found on the way, fixed on main's paths:** a hold on a draining instance sends its version's mapping, not the raw
+  member; a `follow`'s indexes are read off the version the hold binds, not the replacement's contract; a pending hold
+  does not resend a failure it told.
+
+## A reference that goes away keeps its last state (ERNDL-1536, 2026-12-04; the owner: "access changes and delete do the same thing: sync is kept, async throws, your code decides when to let go")
+
+- **The problem:** a reference that went away threw on every sync access: `ref.member.value`, `ref.granted`, a
+  given-member getter, `at(key).value`. A denial dropped its values ("a denial keeps no value", slice 14's second part
+  (4)) and a release dropped them too ("release drops last values and bindings", in "References are the only
+  indirection"). In p4 a deleted or unlinked thing reaches its holders as a denial, then a release, so one gone thing
+  failed a whole page render or an agent's turn that read several things.
+- **Taken: sync reads keep the last state; async work rejects; events stop; `ref.state` says why.** For a denial and
+  every end alike (released, its object ended, revoked, `gone`, its host closed). The binding keeps what a read of each
+  state member gave then, read before or not (a pointer to the value its member had, no copy; a derive already computed
+  is not computed again, a dirty one computes once), and its last grant, so given members answer by it; a member that
+  never had a value (never live; a followed member nothing followed) throws the end's error, a member failed on its own
+  keeps its error, also one the last grant it saw live lacks (a handle taken before the grant, and a derive over it,
+  read alike; no value of an earlier grant is handed out; a reference never live has no grant to lack it). On an ended
+  reference `watch`, `on`, `followMembers`, calls, keyed reads and a member's source (what derives, routines and
+  re-exposures follow) keep rejecting. A denial is the failed path: its references keep their last values (one `failed`
+  call to watches), over a link the consumer keeps its replicas, and the next allow binds fresh values and the new
+  grant; a second denial for another reason is not told to watches again (any failure after a failure), `ref.state`
+  shows it. Supersedes the two rules quoted above (their entries stay as history).
+- **Memory:** an ended binding keeps a map of plain values (and a `KeyedMemberAt` its key's), never its sources (a
+  source keeps its host's batch, whose report closure keeps the host), instance, replicas or contract; to answer a given
+  member the last live grant lacks, its label and the version's grantable names (the not-granted failure is made when
+  read, its stack made text when a source keeps it: unformatted frames keep the host). It lives as long as whoever keeps
+  the reference object. Cost: each end walks the binding's members once (`ctx.get` references when their call settles).
+- **Where the values come from:** a member's source when it has one; else what the target shows (`followed`), from the
+  instance the reference attached to only, taken once: the reference's sources (and held keys) keep those same values
+  for the derives still reading them, never read again after the target let go (held keys end before their `at(key)`
+  pins go, whose last-holder release would read a dropped mapping). A release takes them before it lets go (a local
+  object may end with it, synchronously); a local object ends its holders while its sealed instance is still shown; an
+  object over a link ends its references before it drops its replicas (unchanged: `Replica.end` drops its value, nothing
+  reads it after).
+- **A live object's derive over a dependency that ended computes on the dependency's last value** and the object
+  stays live, as over a link (the provider's hold ignores a re-exposed member's end). A same-host watch through such a
+  re-exposure still ends with the dependency (routines rely on it to stop); a new one opens at the last value and
+  never moves. **An admission over a reference that ends fails closed:** the source's end still marks what reads it,
+  and the dependency check finds the reference ended.
+- **Rejected:** keeping the values only for an end (a denial would still drop them, and in p4 a deleted thing is
+  denied first); emptying the grant on a denial (given members would vanish while the values stay, and `withTicks`
+  would answer nothing for a thing the code still renders); keeping the `ReferenceSource`s at the end (they pin the
+  host); making `Replica.end` keep its value (the references read the replicas before they end).

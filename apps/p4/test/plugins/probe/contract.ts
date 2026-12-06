@@ -1,6 +1,6 @@
-// The probe's contracts: what the tests drive a session's worker with (`Probe`), and the answers the probe's server
-// facet serves as `SessionAgent` (`ProbeAgents`), which the route to session workers holds before it admits a caller
-// (the harness plugin serves `SessionAgent` in a Pi; p4's base serves none).
+// The probe's contracts: what the tests drive a session's worker with (`Probe`), and the answers the agents probe
+// serves as `SessionAccess` (`ProbeAgents`), which the route to session workers holds before it admits a caller (the
+// sessions plugin serves `SessionAccess` in a Pi; a test loads the agents probe in its place).
 
 import { arr, bool, local, method, num, obj, queries, remote, Session, str } from "@earendil-works/p4/v1";
 
@@ -28,10 +28,16 @@ export const Probe = remote("probe.probe", {
 		 * dropped the image's instance, a second after it).
 		 */
 		collectsAfterImage: method(obj({}), obj({ width: num(), height: num(), collected: bool() })),
+		/**
+		 * Runs `code` as a code-mode script in a worker thread started from the worker's `WorkerRuntime.codemode` (the
+		 * release's shipped entry), its VM on the QuickJS wasm pi-codemode finds from the bundle; answers whether it
+		 * completed and its value or error, as text.
+		 */
+		script: method(obj({ code: str() }), obj({ ok: bool(), text: str() })),
 	},
 });
 
-/** Who the probe lets in on a session's agent thing (server code only): what `SessionAgent` answers, by caller. */
+/** Who the probe lets in on a session's agent thing (server code only): what `SessionAccess` answers, by caller. */
 export const ProbeAgents = local("probe.agents", {
 	version: 1,
 	params: {},
@@ -40,7 +46,7 @@ export const ProbeAgents = local("probe.agents", {
 		answers: queries(obj({ ticks: arr(str()) }), { one: obj({ session: str(), caller: str() }) }),
 		/** Lets `caller` in on session `session`'s agent thing with `ticks`. */
 		letIn: method(obj({ session: str(), caller: str(), ticks: arr(str()) })),
-		/** Takes `caller` out again: `SessionAgent` answers `null`. */
+		/** Takes `caller` out again: `SessionAccess` answers `null`. */
 		shut: method(obj({ session: str(), caller: str() })),
 	},
 });

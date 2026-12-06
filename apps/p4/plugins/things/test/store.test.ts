@@ -1,13 +1,11 @@
 // The store's write discipline and effects (`store.ts`, `one.ts`, `lifecycle.ts`): a plugin's one thing (target §3's
 // `one`) seeded in Pi at the start by its plugin, once, with its declared input; a reload makes no second; `OneThing`
-// names it live and, deleted, it is made again at once; linked elsewhere and unlinked from Pi it stays; a kind that
-// asks for none is refused. Races and failures: two unlinks at once of a thing's two links remove it; a failed
-// `deleted` is tried again (also in a fresh host on the same disk); a delete whose kind no plugin serves waits for it,
-// and so does one whose family member is not installed, or installed at an older version than the thing's (target §7:
-// neither part's hook runs until a member at that version or newer is back, then the member's first; also across a
-// restart); one thing's `deleted` never runs twice at once. A family's one thing waits, unreported, for the member it
-// names and is made once it registers, from a plugin of its own; a failed attempt is reported once per kind's and
-// member's registration, and an install during a failing attempt is made with the new member.
+// names it; it is fixed in Pi (no unlink, move or link elsewhere, for server code and for the owner over the wire, its
+// row marked fixed); a kind that asks for none is refused. Races and failures: two unlinks at once of a thing's two
+// links remove it; a failed `deleted` is tried again (also in a fresh host on the same disk); a delete whose kind no
+// plugin serves waits for it (a kind implementing an interface: for its own plugin, not the interface owner's); one
+// thing's `deleted` never runs twice at once. A one thing's failed attempt is reported once per kind's registration,
+// and a reload of its kind's plugin during a failing attempt makes it with the new hooks.
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, type TestContext } from "node:test";
@@ -15,19 +13,22 @@ import {
 	constant,
 	BACKGROUND_CONTEXT as context,
 	defineFacet,
+	isChordError,
 	method,
 	obj,
 	type Reference,
 	str,
 	until,
+	Workspace,
 } from "@earendil-works/p4/v1";
 import { eventually, within } from "../../../test/until.ts";
-import { OneThing, ThingsStore } from "../contract.server.ts";
+import { KindHooks, OneThing, ThingsStore } from "../contract.server.ts";
 import type { Source } from "../contract.ts";
 import { defineThing } from "../kind.ts";
 import { OneSeeding } from "../one.ts";
-import { thingFamilyMemberServer, thingServer } from "../thing-server.ts";
-import { DEVICE_HOOKS, DEVICES, Device, Local, NO_REMOTE, REMOTE, REMOTE_V1, serveDevices } from "./devices.ts";
+import { thingInterface } from "../thing-interface.ts";
+import { thingServer } from "../thing-server.ts";
+import { DEVICE_HOOKS, DEVICES, Device, Local, NO_REMOTE, REMOTE, Remote } from "./devices.ts";
 import { BOARD_PLUGIN, Board, boardFacet, HOOKS } from "./kinds.ts";
 import { storedRows, THINGS, type World, world } from "./world.ts";
 
@@ -81,6 +82,18 @@ async function oneThing(at: World, kind: string): Promise<string> {
 	return thing;
 }
 
+/** A refusal as `<code> <message key>`. */
+async function refusal(promise: Promise<unknown>): Promise<string> {
+	try {
+		await promise;
+	} catch (error) {
+		if (!isChordError(error)) throw error;
+		const details = error.details as { readonly message?: { readonly key?: string } } | undefined;
+		return `${error.code} ${details?.message?.key ?? ""}`.trim();
+	}
+	throw new Error("refusal: it was not refused");
+}
+
 const machines = (path: string) => storedRows(path, "things").filter(({ kind }) => kind === Machine.name);
 
 describe("a plugin's one thing", () => {
@@ -111,36 +124,57 @@ describe("a plugin's one thing", () => {
 		assert.deepEqual(calls, [`making ${a} /`]);
 	});
 
-	it("is named live by `OneThing`: deleted, it is made again at once and `OneThing` names the new one", async (t) => {
+	it("is fixed in Pi: server code may not unlink, move or link it elsewhere; its row is marked fixed", async (t) => {
 		const calls: string[] = [];
 		const at = await machineWorld(t, calls);
-		const one = await at.w.host.get(OneThing, { kind: Machine.name }, context);
-		const first = await until(one.thing, (thing) => thing !== "", within("seeded", context));
-		await at.store.unlink({ workspace: at.pi, thing: first }, context);
-		const second = await until(one.thing, (thing) => thing !== "" && thing !== first, within("made again", context));
-		assert.deepEqual(
-			machines(at.w.path).map(({ thing }) => thing),
-			[second],
-		);
-		await eventually(
-			() => calls,
-			(done) => done.includes(`deleted ${first}`),
-		);
-		one.release();
-	});
-
-	it("stays the seeded thing when unlinked from Pi but linked elsewhere", async (t) => {
-		const at = await machineWorld(t, []);
-		const leaf = await at.store.make(
-			{ kind: "things.workspace", familyMember: "things.plain", workspace: at.pi, name: "leaf", input: {}, by: BY },
+		const thing = await oneThing(at.w, Machine.name);
+		const leaf = await at.store.makeWorkspace(
+			{ kind: "things.plain", workspace: at.pi, name: "leaf", input: {}, by: BY },
 			context,
 		);
+		assert.equal(await refusal(at.store.link({ workspace: leaf, thing }, context)), "invalid fixedHereOnly");
+		for (const expect of [undefined, "remove", "delete"] as const) {
+			const asked = { workspace: at.pi, thing, ...(expect === undefined ? {} : { expect }) };
+			assert.equal(await refusal(at.store.unlink(asked, context)), "invalid fixedStays", String(expect));
+		}
+		assert.equal(
+			await refusal(at.store.move({ workspace: leaf, from: at.pi, thing }, context)),
+			"invalid fixedStays",
+		);
+		assert.deepEqual(
+			machines(at.w.path).map((row) => [row.thing, row.fixed]),
+			[[thing, 1]],
+		);
+		assert.deepEqual(
+			calls.filter((call) => call.startsWith("deleted")),
+			[],
+		);
+	});
+
+	it("is refused Remove, Delete, Move and Link elsewhere to the owner over the wire, with every tick", async (t) => {
+		const at = await machineWorld(t, []);
 		const thing = await oneThing(at.w, Machine.name);
-		await at.store.link({ workspace: leaf, thing }, context);
-		await at.store.unlink({ workspace: at.pi, thing }, context);
-		await at.w.reload(THINGS.name, context);
+		const { person, name } = await at.store.machineOwner({}, context);
+		const leaf = await at.store.makeWorkspace(
+			{ kind: "things.plain", workspace: at.pi, name: "leaf", input: {}, by: BY },
+			context,
+		);
+		await at.w.host.root(
+			async (ctx) => {
+				const inPi = await ctx.get(Workspace, { workspace: at.pi }, { readyTimeout: 500 });
+				const inLeaf = await ctx.get(Workspace, { workspace: leaf }, { readyTimeout: 500 });
+				await until(inPi.state, () => inPi.unlinkThing !== undefined, within("Link in Pi", ctx));
+				await until(inLeaf.state, () => inLeaf.moveThing !== undefined, within("Link in the leaf", ctx));
+				for (const expect of ["remove", "delete"] as const) {
+					assert.equal(await refusal(inPi.unlinkThing!({ thing, expect }, ctx)), "invalid fixedStays");
+				}
+				assert.equal(await refusal(inLeaf.moveThing!({ thing, from: at.pi }, ctx)), "invalid fixedStays");
+				assert.equal(await refusal(inLeaf.linkThing!({ thing }, ctx)), "invalid fixedHereOnly");
+			},
+			context,
+			{ principal: { kind: "person", id: person, name } },
+		);
 		assert.equal(await oneThing(at.w, Machine.name), thing);
-		assert.equal(machines(at.w.path).length, 1);
 	});
 
 	it("is none for a kind that asks for none: `OneThing` names none of its things", async () => {
@@ -153,8 +187,8 @@ describe("a plugin's one thing", () => {
 
 describe("races, failures and restarts", () => {
 	it("two unlinks at once of a thing's two links remove it, its `deleted` run once", async () => {
-		const team = await store.make(
-			{ kind: "things.workspace", familyMember: "things.plain", workspace: pi, name: "Team", input: {}, by: BY },
+		const team = await store.makeWorkspace(
+			{ kind: "things.plain", workspace: pi, name: "Team", input: {}, by: BY },
 			context,
 		);
 		const thing = await store.make({ kind: Board.name, name: "b", workspace: pi, input: {}, by: BY }, context);
@@ -227,27 +261,20 @@ describe("races, failures and restarts", () => {
 		assert.ok(HOOKS.includes(`deleted ${thing}`));
 	});
 
-	it("waits with a delete whose family member is not installed, both parts' hooks, then runs them, the member's first", async () => {
+	it("waits with an implementing kind's delete for its own plugin, not the interface owner's, then runs its hook", async () => {
 		await w.close(context);
 		w = await world(context, [DEVICES, REMOTE]);
 		store = await w.host.get(ThingsStore, {}, context);
 		pi = (await store.workspaces.children.page({ parent: "" }, 1, context)).items[0]!.workspace;
 		const box = await store.make(
-			{
-				kind: Device.name,
-				familyMember: "test.remote",
-				name: "box",
-				workspace: pi,
-				input: { config: { host: "box" } },
-				by: BY,
-			},
+			{ kind: Remote.name, name: "box", workspace: pi, input: { address: { host: "box" } }, by: BY },
 			context,
 		);
 		DEVICE_HOOKS.length = 0;
 		await w.reload(REMOTE.name, context, NO_REMOTE);
 		await store.unlink({ workspace: pi, thing: box }, context);
 		assert.equal(w.runs("things.retire"), 1);
-		// The family's plugin reloaded (its hooks registered anew): the delete still waits for the member.
+		// The interface owner's plugin reloaded (its kinds registered anew): the delete still waits for the remote kind.
 		await w.reload(DEVICES.name, context);
 		assert.deepEqual(DEVICE_HOOKS, []);
 		assert.equal(w.runs("things.retire"), 1);
@@ -256,111 +283,42 @@ describe("races, failures and restarts", () => {
 			() => w.runs("things.retire"),
 			(count) => count === 0,
 		);
-		assert.deepEqual(DEVICE_HOOKS, [`remote deleted ${box}`, `family deleted ${box}`]);
-	});
-
-	it("waits with a delete whose member is installed at an older version than the thing's, also across a restart (Astra P54)", async (t) => {
-		await w.close(context);
-		const first = await world(context, [DEVICES, REMOTE]);
-		const things = await first.host.get(ThingsStore, {}, context);
-		const root = (await things.workspaces.children.page({ parent: "" }, 1, context)).items[0]!.workspace;
-		const box = await things.make(
-			{
-				kind: Device.name,
-				familyMember: "test.remote",
-				name: "box",
-				workspace: root,
-				input: { config: { host: "box" } },
-				by: BY,
-			},
-			context,
-		);
-		DEVICE_HOOKS.length = 0;
-		await first.reload(REMOTE.name, context, REMOTE_V1);
-		await things.unlink({ workspace: root, thing: box }, context);
-		// The family's plugin reloaded (its hooks registered anew): version 1's code doesn't clear a version-2 thing.
-		await first.reload(DEVICES.name, context);
-		assert.equal(first.runs("things.retire"), 1);
-		assert.deepEqual(DEVICE_HOOKS, []);
-		// A fresh host on the same disk, still at version 1: the delete waits on; version 2 back runs it.
-		await first.stop(context);
-		w = await world(context, [DEVICES, { name: REMOTE.name, facet: REMOTE_V1 }], { at: first.path });
-		const second = w;
-		t.after(async () => {
-			await second.close(context);
-			await first.close(context);
-		});
-		store = await w.host.get(ThingsStore, {}, context);
-		assert.equal(w.runs("things.retire"), 1);
-		await w.reload(REMOTE.name, context, REMOTE.facet);
-		await eventually(
-			() => w.runs("things.retire"),
-			(count) => count === 0,
-		);
-		assert.deepEqual(DEVICE_HOOKS, [`remote deleted ${box}`, `family deleted ${box}`]);
+		assert.deepEqual(DEVICE_HOOKS, [`remote deleted ${box}`]);
 	});
 });
 
-describe("a family's one thing", () => {
-	it("waits unreported for the family member it names, and is made once it registers, from a plugin of its own", async (t) => {
-		// The family's plugin brings no member: its one thing can't be made yet; it waits, which is no failure.
-		const reported = t.mock.method(console, "error", () => {});
-		const attempts = attemptsOf(t);
-		await w.close(context);
-		// The local device comes from a plugin of its own, later: the kinds registry unchanged, only the family members'
-		// registry tells the store.
-		const family = defineFacet((host) => serveDevices(host));
-		const local = defineFacet((host) =>
-			thingFamilyMemberServer(host, Local, { connect: async () => "", describe: async () => "" }),
-		);
-		w = await world(context, [
-			{ name: DEVICES.name, facet: family },
-			{ name: "test-local", facet: defineFacet(() => {}) },
-		]);
-		store = await w.host.get(ThingsStore, {}, context);
-		const one = await w.host.get(OneThing, { kind: Device.name }, context);
-		// The start's attempt settled: waiting, unreported.
-		await assert.rejects((await attempts.next()).seeded, /waits for its family member/);
-		assert.equal(one.thing.value, "");
-		assert.equal(reports(reported, `the one thing of ${Device.name}`), 0);
-		await w.reload("test-local", context, local);
-		const made = await until(one.thing, (thing) => thing !== "", within("the one thing", context));
-		const [row] = (await store.things.one.page({ thing: made }, 1, context)).items;
-		assert.deepEqual([row?.familyMember, row?.name], [Local.name, "Local"]);
-		one.release();
-	});
+describe("an implementing kind's one thing", () => {
+	/** The device interface's owner plugin with `making` as its local device's hook. */
+	const devices = (making: () => Promise<void>) =>
+		defineFacet((host) => {
+			thingInterface(host, Device);
+			thingServer(host, Local, {
+				making,
+				implement: () => ({ status: constant("ready" as const), doUse: async () => "" }),
+			});
+		});
 
-	it("reports a real failure once its member is installed, though it waited for the member before (Astra P86)", async (t) => {
+	it("reports a failed attempt once per registration of its kind (Astra P86)", async (t) => {
 		const reported = t.mock.method(console, "error", () => {});
 		const attempts = attemptsOf(t);
 		await w.close(context);
-		w = await world(context, [
-			{ name: DEVICES.name, facet: defineFacet((host) => serveDevices(host)) },
-			{ name: "test-local", facet: defineFacet(() => {}) },
-		]);
+		const failing = devices(async () => {
+			throw new Error("disk went offline");
+		});
+		w = await world(context, [{ name: DEVICES.name, facet: failing }]);
 		store = await w.host.get(ThingsStore, {}, context);
-		await assert.rejects((await attempts.next()).seeded, /waits for its family member/);
-		const failing = defineFacet((host) =>
-			thingFamilyMemberServer(host, Local, {
-				connect: async () => "",
-				describe: async () => "",
-				making: async () => {
-					throw new Error("disk went offline");
-				},
-			}),
-		);
-		await w.reload("test-local", context, failing);
+		await assert.rejects((await attempts.next()).seeded, /disk went offline/);
 		await eventually(
 			() => reports(reported, "disk went offline"),
 			(count) => count === 1,
 		);
-		// Another plugin's reload asks again with the same registrations: failed, not reported a second time.
+		// Another plugin's reload asks again with the same registration: failed, not reported a second time.
 		attempts.clear();
 		await w.reload(BOARD_PLUGIN, context);
 		await assert.rejects((await attempts.next()).seeded, /disk went offline/);
 		assert.equal(reports(reported, "disk went offline"), 1);
-		// Another member's registration is another pair: its failure is reported too.
-		await w.reload("test-local", context, { ...failing });
+		// The kind's plugin reloaded is another registration: its failure is reported too.
+		await w.reload(DEVICES.name, context, { ...failing });
 		await eventually(
 			() => reports(reported, "disk went offline"),
 			(count) => count === 2,
@@ -373,106 +331,37 @@ describe("a family's one thing", () => {
 		const release = Promise.withResolvers<void>();
 		let oldCalls = 0;
 		let newCalls = 0;
-		/** The device family's plugin with `making` as the kind's hook, the same `Device` declaration each time. */
-		const family = (making: () => Promise<void>) =>
-			defineFacet((host) =>
-				thingServer(host, Device, {
-					making,
-					implement: (args) => ({
-						status: constant("ready"),
-						config: () => args.config,
-						setConfig: ({ config }, ctx) => args.writeConfig(config, ctx),
-						doUse: async () => "",
-					}),
-				}),
-			);
-		const first = family(async () => {
-			// The start's make succeeds; the make after its delete waits, then fails.
-			if (++oldCalls === 1) return;
+		const first = devices(async () => {
+			// The start's make fails at once; the next one (asked when another plugin reloads) waits, then fails.
+			if (++oldCalls === 1) throw new Error("the old kind hook failed");
 			started.resolve();
 			await release.promise;
 			throw new Error("the old kind hook failed");
 		});
-		const local = defineFacet((host) =>
-			thingFamilyMemberServer(host, Local, { connect: async () => "", describe: async () => "" }),
-		);
 		await w.close(context);
-		w = await world(context, [
-			{ name: DEVICES.name, facet: first },
-			{ name: "test-local", facet: local },
-		]);
+		w = await world(context, [{ name: DEVICES.name, facet: first }]);
 		store = await w.host.get(ThingsStore, {}, context);
-		pi = (await store.workspaces.children.page({ parent: "" }, 1, context)).items[0]!.workspace;
-		const one = await w.host.get(OneThing, { kind: Device.name }, context);
-		const seeded = await until(one.thing, (thing) => thing !== "", within("the first one thing", context));
-		await store.unlink({ workspace: pi, thing: seeded }, context);
+		const one = await w.host.get(OneThing, { kind: Local.name }, context);
+		// Another plugin's reload asks for the one thing again: that attempt waits in the old hook.
+		const asked = w.reload(BOARD_PLUGIN, context);
 		await started.promise;
-		// The kind's facet reloads (same declaration, new hooks) and asks for the one thing while the old attempt runs.
-		const attempts = attemptsOf(t);
+		// The kind's facet reloads (same declaration, new hooks) while the old attempt runs: once its hooks are in, the
+		// old attempt fails, and its retry uses the new registration.
+		const hooks = await w.host.registry(KindHooks, context);
+		const old = hooks.value.get(Local.name)?.value;
+		const reloaded = w.reload(
+			DEVICES.name,
+			context,
+			devices(async () => void newCalls++),
+		);
 		try {
-			await w.reload(
-				DEVICES.name,
-				context,
-				family(async () => void newCalls++),
-			);
-			await attempts.next();
+			await until(hooks, (now) => now.get(Local.name)?.value !== old, within("the new hooks", context));
 		} finally {
 			release.resolve();
 		}
-		const remade = await until(one.thing, (thing) => thing !== "" && thing !== seeded, within("the remake", context));
+		await Promise.all([asked, reloaded]);
+		await until(one.thing, (thing) => thing !== "", within("the one thing, with the new hooks", context));
 		assert.equal(newCalls, 1);
-		assert.ok(remade !== seeded);
-		one.release();
-	});
-
-	it("is made with a member installed while an older member's attempt is failing (Astra P94)", async (t) => {
-		t.mock.method(console, "error", () => {});
-		const started = Promise.withResolvers<void>();
-		const release = Promise.withResolvers<void>();
-		let made = 0;
-		const first = defineFacet((host) =>
-			thingFamilyMemberServer(host, Local, {
-				connect: async () => "",
-				describe: async () => "",
-				making: async () => {
-					// The start's make succeeds; the make after its delete waits, then fails.
-					if (++made === 1) return;
-					started.resolve();
-					await release.promise;
-					throw new Error("the old member failed");
-				},
-			}),
-		);
-		await w.close(context);
-		w = await world(context, [
-			{ name: DEVICES.name, facet: defineFacet((host) => serveDevices(host)) },
-			{ name: "test-local", facet: first },
-		]);
-		store = await w.host.get(ThingsStore, {}, context);
-		pi = (await store.workspaces.children.page({ parent: "" }, 1, context)).items[0]!.workspace;
-		const one = await w.host.get(OneThing, { kind: Device.name }, context);
-		const seeded = await until(one.thing, (thing) => thing !== "", within("the first one thing", context));
-		await store.unlink({ workspace: pi, thing: seeded }, context);
-		await started.promise;
-		// The new member's install asks for the one thing while the old attempt runs: it joins it.
-		const attempts = attemptsOf(t);
-		let fresh = 0;
-		const second = defineFacet((host) =>
-			thingFamilyMemberServer(host, Local, {
-				connect: async () => "",
-				describe: async () => "",
-				making: async () => void fresh++,
-			}),
-		);
-		try {
-			await w.reload("test-local", context, second);
-			await attempts.next();
-		} finally {
-			release.resolve();
-		}
-		const remade = await until(one.thing, (thing) => thing !== "" && thing !== seeded, within("the remake", context));
-		assert.equal(fresh, 1);
-		assert.ok(remade !== seeded);
 		one.release();
 	});
 });
@@ -483,7 +372,7 @@ function reports(reported: { mock: { calls: { arguments: unknown[] }[] } }, text
 }
 
 /**
- * The device family's one-thing asks (`OneSeeding.thing`), in order: `next` the next one not taken yet (waiting for
+ * The local device's one-thing asks (`OneSeeding.thing`), in order: `next` the next one not taken yet (waiting for
  * it), `clear` forgets those asked so far.
  */
 function attemptsOf(t: TestContext): { next(): Promise<{ readonly seeded: Promise<string> }>; clear(): void } {
@@ -492,7 +381,7 @@ function attemptsOf(t: TestContext): { next(): Promise<{ readonly seeded: Promis
 	const thing = OneSeeding.prototype.thing;
 	t.mock.method(OneSeeding.prototype, "thing", function (this: OneSeeding, ...args: Parameters<typeof thing>) {
 		const seeded = thing.apply(this, args);
-		if (args[0] === Device.name) {
+		if (args[0] === Local.name) {
 			const taker = waiting.shift();
 			if (taker === undefined) asked.push(seeded);
 			else taker(seeded);

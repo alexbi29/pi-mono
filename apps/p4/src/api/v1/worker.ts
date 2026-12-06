@@ -2,12 +2,16 @@
 // what keeps it alive (`WorkerBusy`), both served by the base, and the parts of Durable and pi-ai worker plugins build
 // on (one instance per worker, the versions p4 ships: a plugin inlines neither). The built-in plugins' worker contracts
 // (target-api.md §2): the things layer's (`thingHarness`, `HeldThing`, `HarnessSession`, `HarnessPart`, ...) and the
-// harness's (`HarnessPlugins`, `HarnessSettings`, `againWhen`, `chord`, ...); later items add theirs. Durable's
+// harness's (`HarnessPlugins`, `HarnessSettings`, `againWhen`, `chord`, ...) and the environments plugin's machine
+// kinds' environments (`MachineEnvs`); later items add theirs. Durable's
 // harness, its store storage and registry, pi-ai's `createModels` and the image fitting are here for the harness
 // plugin, which must share the worker's one Durable; its task tokens (`ToolTask`, ...) for an always-installed
-// extension's hooks; its agent document (`AgentDoc`) for reading a conversation's agent in a commit.
+// extension's hooks; its agent document (`AgentDoc`) for reading a conversation's agent in a commit; code mode
+// (Durable's extension and pi-codemode's worker sandbox) for the harness, which installs it (its scripts' threads start
+// from `WorkerRuntime.codemode`). `defineTool` is the things layer's: Durable's, typed with `direct?` and `scope?`.
 
 import { type ChordStore, defineRegistry, type Host } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { ImageProcessor } from "@earendil-works/pi-durable/tools";
 import type { P4Principal } from "../../app.ts";
 
@@ -39,6 +43,7 @@ export {
 	type ModelThinkingLevel,
 	type Provider,
 } from "@earendil-works/pi-ai";
+export { CodemodeSandbox, type CodemodeSandboxBase } from "@earendil-works/pi-codemode";
 export {
 	type Agent,
 	type AgentChange,
@@ -54,9 +59,10 @@ export {
 	createRegistry,
 	defineDoc,
 	defineExtension,
+	defineSignal,
 	defineTask,
-	defineTool,
 	type EntryId,
+	type EntryRecord,
 	type Extension,
 	GenerationTask,
 	Harness,
@@ -78,11 +84,13 @@ export {
 	type Tx,
 	type Wake,
 } from "@earendil-works/pi-durable";
+export { CODEMODE_TOOL_NAME, createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 export type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 export { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 export { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
 export { StoreStorage } from "@earendil-works/pi-durable/storage/store";
 export { createCodingTools, type ImageProcessor } from "@earendil-works/pi-durable/tools";
+export { type MachineEnvironment, MachineEnvs } from "../../../plugins/environments/contract.worker.ts";
 export { againWhen } from "../../../plugins/harness/again-when.ts";
 export {
 	type Deadline,
@@ -95,22 +103,31 @@ export {
 	SessionHarness,
 	SessionSettings,
 } from "../../../plugins/harness/contract.worker.ts";
+// The providers plugin's request code by kind: a model provider kind's requests on the worker (target §7, §19).
+export { ModelProviderCode, type ModelProviderRequests } from "../../../plugins/providers/contract.worker.ts";
 export {
 	type AgentMade,
 	type AgentMake,
+	defineTool,
 	type HarnessEffects,
 	type HarnessLocation,
 	type HarnessPart,
 	type HarnessSession,
 	type HarnessTool,
 	type HeldThing,
+	type InterfaceHarness,
+	InterfaceHarnessParts,
+	type InterfaceHeld,
+	interfaceSlot,
+	type KindPart,
 	makeAsAgent,
 	type ThingHarness,
 	ThingHarnessParts,
-	thingFamilyMemberHarness,
 	thingHarness,
 } from "../../../plugins/things/contract.worker.ts";
+export { admitBySessionAccess } from "./admit-by-session-access.ts";
 export { chord, withChordHost } from "./chord-scope.ts";
+export { loadProvider } from "./providers.ts";
 
 /** A session worker's process values, for plugins: what only the base has. */
 export type WorkerRuntime = {
@@ -129,10 +146,32 @@ export type WorkerRuntime = {
 	 */
 	readonly images: ImageProcessor;
 	/**
+	 * Where code mode's scripts run: `worker`, the entry each script's worker thread starts from (the release's
+	 * `codemode-worker.js`, bundled beside the worker's own; `undefined` from source: pi-codemode's own worker file).
+	 */
+	readonly codemode: { readonly worker: URL | undefined };
+	/**
 	 * Stops the worker: it tells the server it leaves, closes its host, then its store (which settles the queued
 	 * commits), and exits (a clean exit once both closed).
 	 */
 	close(): void;
+	/**
+	 * Ends the worker for good (the session's work ended), whoever sees that first: from the call on it is `ending` (it
+	 * takes no plugin reload or apply, and code that would start work reads the latch and starts none); the steps
+	 * registered with `atEnd` run under the worker's own context, which no plugin reload or object's end cancels (what
+	 * the end owes before the process goes: a store's join), and once each settled (a throw or a rejection reported) the
+	 * worker stops as `close` does. A second call does nothing.
+	 */
+	end(): void;
+	/**
+	 * Registers `step` for the worker's end (see `end`); the returned function takes back exactly this registration (its
+	 * owner closed what the step closes). A step registered once the worker is ending never runs: check `ending` first.
+	 * Register before acquiring what the step closes and take it back only once that close settled, so an end in
+	 * between always waits for it.
+	 */
+	atEnd(step: (context: Context) => Promise<void>): () => void;
+	/** Whether the worker is ending (`end` was called): it starts nothing new, and its next session runs on a new one. */
+	readonly ending: boolean;
 };
 
 /** The worker's process values (`WorkerRuntime`), served by the base. */

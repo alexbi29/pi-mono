@@ -54,6 +54,9 @@ function anthropic(): Promise<Provider> {
 	return Promise.resolve(anthropicProvider());
 }
 
+/** Who the bench's turns are from: a person. */
+const BENCHER = { kind: "person", id: "bench", name: "Bench" } as const;
+
 export default defineFacet((host, facet) => {
 	const stub = process.env.P4_HBENCH_STUB ?? "https://127.0.0.1:1";
 	let loaded = process.env.P4_HBENCH_PROVIDER === "eager" ? anthropic() : undefined;
@@ -108,12 +111,14 @@ export default defineFacet((host, facet) => {
 	const tools = [
 		defineTool({
 			name: "read",
+			direct: true,
 			description: "Reads a file.",
 			parameters: obj({ path: str() }),
 			execute: async () => ({ output: [{ type: "text", text: text(20_000) }] }),
 		}),
 		defineTool({
 			name: "bash",
+			direct: true,
 			description: "Runs a command.",
 			parameters: obj({ command: str() }),
 			execute: async () => ({ output: [{ type: "text", text: text(3000) }] }),
@@ -131,6 +136,7 @@ export default defineFacet((host, facet) => {
 			]),
 		});
 		self.contribute(SessionSettings, {
+			ended: false,
 			model: { provider: PROVIDER, model: model.id, thinking: "off" },
 			location: null,
 			conversations: new Map(),
@@ -153,7 +159,7 @@ export default defineFacet((host, facet) => {
 			},
 			turn: async (input, ctx) => {
 				const open = await until(harness, (value) => value !== undefined, ctx);
-				const id = await open!.submit(undefined, { text: input, requestId: randomUUID() }, ctx);
+				const id = await open!.submit(undefined, { text: input, requestId: randomUUID(), author: BENCHER }, ctx);
 				const submission = await open!.durable.submission(id, ctx);
 				return (await submission!.wait(ctx)).status;
 			},

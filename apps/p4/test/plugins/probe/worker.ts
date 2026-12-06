@@ -4,7 +4,7 @@
 import { spawn } from "node:child_process";
 import { constants, type NodeGCPerformanceDetail, type PerformanceEntry, PerformanceObserver } from "node:perf_hooks";
 import { constant, contribute, defineFacet, type Writable } from "@earendil-works/p4/v1";
-import { WorkerBusy, WorkerRuntime } from "@earendil-works/p4/v1/worker";
+import { CodemodeSandbox, WorkerBusy, WorkerRuntime } from "@earendil-works/p4/v1/worker";
 import { Probe } from "./contract.ts";
 
 export default defineFacet((host) => {
@@ -13,7 +13,7 @@ export default defineFacet((host) => {
 		busy = self.writable(0);
 		self.contribute(WorkerBusy, busy);
 	});
-	// Whoever reaches the worker passed the route's admission (`SessionAgent`): the probe admits every caller.
+	// Whoever reaches the worker passed the route's admission (`SessionAccess`): the probe admits every caller.
 	host.serve(Probe, (_params, _principal, self) => {
 		const runtime = self.registry(WorkerRuntime);
 		return {
@@ -52,6 +52,12 @@ export default defineFacet((host) => {
 					clearTimeout(timeout);
 					observer.disconnect();
 				}
+			},
+			script: async ({ code }) => {
+				const { worker } = runtime.value.codemode;
+				const sandbox = new CodemodeSandbox(worker === undefined ? {} : { workerUrl: worker });
+				const result = await sandbox.execute(code, { timeoutMs: 30_000 });
+				return result.ok ? { ok: true, text: String(result.value) } : { ok: false, text: result.error.message };
 			},
 		};
 	});

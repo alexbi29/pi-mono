@@ -14,11 +14,15 @@ import type {
 	Harness,
 	SubmissionId,
 } from "@earendil-works/pi-durable";
-import type { ConversationKey, Location, ModelChoice } from "./contract.ts";
+import type { ConversationKey, InputAuthor, Location, ModelChoice } from "./contract.ts";
 
 /**
  * Extensions installed in every conversation of the session, before work resumes: one contribution per facet, an array.
- * By extension name; the first by plugin name wins a name, a second is reported.
+ * By extension name; the first by plugin name wins a name, a second is reported. Their tools are installed as a part's
+ * are: behind code mode unless `direct`, `scope: "main"` kept to top-level conversations, `deferred` and `callers` the
+ * harness's. The array takes Durable's `Extension`, so a pre-built or Durable-made extension needs no type argument:
+ * a tool made without `defineTool` is outside its type check, and one behind code mode without an output schema
+ * resolves in a script as its text (Durable's rule for any schema-less tool).
  */
 export const HarnessPlugins = defineRegistry<readonly Extension[], ReadonlyMap<string, TableItem<Extension>>>(
 	"harness.plugins",
@@ -61,9 +65,13 @@ export const HeldThings = defineRegistry<Holding | undefined, Holding | undefine
  * none of its own, a fork or subagent keeping the one it inherited); `location: null`: it works nowhere; `archived`:
  * an archived subagent, which the subagents plugin stops; the harness ignores it. A conversation with its own entry
  * follows it: change its model or compaction through the row, as the harness overwrites a change made in Durable
- * directly when it walks the entry next. An unchanged entry keeps its objects.
+ * directly when it walks the entry next. An unchanged entry keeps its objects. `ended`: the session's work ended (it
+ * was archived or removed: the server no longer lets its worker in), so the harness freezes it: it closes Durable
+ * (stopped tasks written back as pending, queued inputs kept) and stops the worker; a worker started after a restore
+ * resumes where it was.
  */
 export type SessionSettings = {
+	readonly ended: boolean;
 	readonly model: ModelChoice | null;
 	readonly location: Location | null;
 	readonly conversations: ReadonlyMap<
@@ -86,33 +94,30 @@ export const SessionSettings = defineRegistry<SessionSettings | undefined, Sessi
 	{ version: 1 },
 );
 
-/**
- * One publication of the earliest sleep's deadline: each change of `at` (a clear included) is a new object, and an
- * acknowledgement names that object, never an equal value published before or after it, nor another harness's (a
- * reload's).
- */
+/** The earliest sleep's deadline (`undefined`: no sleep armed), published anew at each change of `at`. */
 export type Deadline = { readonly at: number | undefined };
 
 /** The session's open harness, for the transcript and the reporter. */
 export type OpenHarness = {
 	/** Durable's harness, for following conversations and the task graph. */
 	readonly durable: Harness;
-	/** The earliest sleep's deadline (Durable's `wake().at`), live: the reporter sends each publication's `at`. */
-	readonly deadline: NativeWatchable<Deadline>;
 	/**
-	 * The server applied the report carrying publication `deadline` (the object the reporter read from this harness's
-	 * `deadline`): counted only while it is this harness's current publication, so the worker may stop when idle. A
-	 * reply for an older publication, or for another harness's, counts for nothing; any later publication with a deadline
-	 * keeps the worker busy until that one is acknowledged, so an idle stop never strands a sleep.
+	 * Whether this harness began closing its Durable (the session's work ended: archived or removed), for good: a read of
+	 * its Durable refused from then on is the close's expected outcome, no failure.
 	 */
-	acknowledged(deadline: Deadline): void;
+	readonly closing: boolean;
+	/** The earliest sleep's deadline (Durable's `wake().at`), live: the reporter sends each change. */
+	readonly deadline: NativeWatchable<Deadline>;
+	/** Where conversation `conversation` works now: its own location, else its owner's, else the session's. */
+	location(conversation: ConversationKey, context: Context): Promise<Location | undefined>;
 	/**
 	 * The one way to start work: waits until what the agent holds is applied, its parts are ready and their effects ran
-	 * (each at most the harness's ready bound), then submits `text` to `conversation` (the main one when `undefined`).
+	 * (each at most the harness's ready bound), then submits `text` by `author` to `conversation` (the main one when
+	 * `undefined`), placed as an input entry with the sender block first (`inputDraft`).
 	 */
 	submit(
 		conversation: ConversationKey | undefined,
-		input: { readonly text: string; readonly requestId: string },
+		input: { readonly text: string; readonly requestId: string; readonly author: InputAuthor },
 		context: Context,
 	): Promise<SubmissionId>;
 };

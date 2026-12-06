@@ -1,4 +1,4 @@
-// A kind's tests' server (testing.md, "A kind's tests"): the kind's server facet beside the things plugin's on the
+// A kind's tests' server (testing.md, "What runs where: the tiers"): the kind's server facet beside the things plugin's on the
 // things plugin's test host (`world`: a SQLite store, counted work), and the facets the kind needs beside it, with what
 // a kind's cases set up there: people put into a workspace, workspaces with a session's agent put in, things of the
 // kind, ticks given or withheld, a thing held by one caller or several at once, the counted work, a reload of the
@@ -128,8 +128,8 @@ export async function kindServer<K extends ThingKind>(
 			return { kind: "person", id, name };
 		},
 		workspace: async (session) => {
-			const id = await things.make(
-				{ kind: "things.workspace", familyMember: "things.plain", workspace: pi, name: session, input: {}, by: BY },
+			const id = await things.makeWorkspace(
+				{ kind: "things.plain", workspace: pi, name: session, input: {}, by: BY },
 				context,
 			);
 			await things.putParty({ workspace: id, party: { kind: "agent", session }, source: BY }, context);
@@ -171,8 +171,8 @@ export async function kindServer<K extends ThingKind>(
 							thing,
 							workspace,
 							depth: 0,
-							familyMember: Kind.name,
-							familyMemberPart: undefined,
+							kind: Kind.name,
+							implements: Kind.info.interface?.name ?? "",
 							ref,
 							granted,
 						});
@@ -186,8 +186,8 @@ export async function kindServer<K extends ThingKind>(
 						},
 						location: async () => undefined,
 					};
-					// The registry's part takes any kind's held things; these are its kind's.
-					return fn(entry.part(held as unknown as readonly HeldThing[], harness), ctx, held);
+					// The registry's part takes any kind's held things; these are its kind's (a kind this helper serves has a part).
+					return fn(entry.part!(held as unknown as readonly HeldThing[], harness), ctx, held);
 				},
 				context,
 				{ principal },
