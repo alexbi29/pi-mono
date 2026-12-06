@@ -77,34 +77,42 @@ export const NotesKind = defineThing("notes.notes", {
 
 ## 3. Serving it: the store and `thingServer`
 
-**The store** is a `local` with empty params, `<plugin>.store` (`notes/store.ts:34-145`): it owns the tables, keys
-rows by thing id, reads through named queries, writes one transaction each, and checks no caller. Columns are plain
-`str()`, `int()`, `num()`, `bool()`, `opt(…)` or `json(…)`: no bounds or patterns (argument schemas check them).
+**The store** is a `local` with empty params, `<plugin>.store` (`notes/store.ts:37-151`): it owns the tables, keys rows
+by thing id, reads through named queries, writes one transaction each, and checks no caller. An id, a key, a time or a
+kind name is its brand's schema from `/v1` (`ThingId`, `WorkspaceId`, `PartyKey`, `EpochMs`, `KindName`; your own
+`NoteId` from `str<NoteId>()`, its brand named `<plugin>.<noun>` so no other plugin's id passes for it, names.md "Ids,
+keys and fields"); the rest are plain `str()`, `int()`, `num()`, `bool()`, `opt(…)` or `json(…)`. Columns carry no
+bounds or patterns (argument schemas check them). Keys and conditions are checked by brand: `tx.get(rows, { notebook,
+note })` with the two swapped, or `eq(n.notebook, workspace)`, doesn't compile (a condition takes its column's type;
+name a wider one to compare as it: `inArray<ThingId>(r.machine, things)`).
 
 ```ts
+export type NoteId = Brand<string, "notes.note">;       // the plugin's own id: its contract's, named <plugin>.<noun>
+export const NoteId = str<NoteId>();
 const Rows = defineTable("notes.rows", { version: 1,
-	columns: { notebook: str(), id: str(), text: str(), at: int(), author: json(Caller, { version: 1 }) },
-	key: ["notebook", "id"], indexes: { by_time: ["notebook", "at"] } });
+	columns: { notebook: NotebookId, note: NoteId, text: str(), writtenAt: EpochMs, author: json(Caller, { version: 1 }) },
+	key: ["notebook", "note"], indexes: { by_time: ["notebook", "writtenAt"] } });
 
 host.serve(NotesStore, (_params, self) => {
 	const rows = self.table(Rows);
 	return {
-		notes: self.queries(rows, { map, reads: ["id", "text", "at", "author"] }, {
-			// Index `by_time`: the notebook fixed, then `at` either way.
-			of: ({ notebook, order }) => query(Rows).where((n) => eq(n.notebook, notebook))
-				.orderBy((n) => n.at, order === "newest" ? "desc" : "asc"),
+		notes: self.queries(rows, { map, reads: ["note", "text", "writtenAt", "author"] }, {
+			// Index `by_time`: the notebook fixed, then `writtenAt` either way.
+			ofNotebook: ({ notebook, order }) => query(Rows).where((n) => eq(n.notebook, notebook))
+				.orderBy((n) => n.writtenAt, order === "newest" ? "desc" : "asc"),
 		}),
-		edit: ({ notebook, id, text, author }, ctx) => self.tx(async (tx) => {
-			if ((await tx.get(rows, { notebook, id })) === undefined) throw noNote(notebook, id);
-			tx.update(rows, { notebook, id }, { text, at: await nextAt(tx, notebook), author });
+		edit: ({ notebook, note, text, author }, ctx) => self.tx(async (tx) => {
+			if ((await tx.get(rows, { notebook, note })) === undefined) throw noNote(notebook, note);
+			tx.update(rows, { notebook, note }, { text, writtenAt: await nextAt(tx, notebook), author });
 			return null;
 		}, ctx),
 	};
 });
 ```
 
-**`thingServer`** registers the kind and serves one object per thing and caller (`notes/server.ts:31-63`). The things
-layer admits; `implement` only reads and writes.
+**`thingServer`** registers the kind and serves one object per thing and caller (`notes/server.ts:32-64`). The things
+layer admits; `implement` only reads and writes. Its `thing` and the hooks' come typed as the kind's
+(`IdOf<typeof NotesKind>`, aliased `NotebookId` beside the kind), so one kind's id can't reach another's store.
 
 ```ts
 thingServer(host, NotesKind, {
@@ -174,13 +182,13 @@ workspaceServer(host, Coding, {
 A workspace's own state lives in things it is made with (`things` in `making`'s answer, one commit; `fixed: true`:
 never unlinked or moved). `madeIn` limits the parents.
 
-**Interfaces** are one contract many kinds implement (`environments/contract.ts:17-39`): the owner declares it
+**Interfaces** are one contract many kinds implement (`environments/contract.ts:29-54`): the owner declares it
 (`defineInterface`) and registers it (`thingInterface`); a kind declares `implements`; consumers hold through it,
 never naming a kind (`thingAs` on the server, `useThingAs` on the page, `thingHarness(self, Interface, part)`).
 
 Interface names are reserved in the kind; a plain interface member stays plain; a kind adds no members to an
 interface tick. Native code goes through the owner's registries keyed by kind
-(`environments/contract.server.ts:84-87`).
+(`environments/contract.server.ts:94-97`).
 
 ## 5. Messages, refusals, routes
 
@@ -192,8 +200,8 @@ Contribute `messages.translations` to `Translations`. Prompts, tool descriptions
 **Refusals** are thrown inside the write's transaction: English text for logs and agents, a message for people.
 
 ```ts
-function noNote(notebook: string, id: string) {
-	return invalid("args", `notes: ${notebook} has no note ${id}`, { message: messages.message("noNote") });
+function noNote(notebook: NotebookId, note: NoteId) {
+	return invalid("args", `notes: ${notebook} has no note ${note}`, { message: messages.message("noNote") });
 }
 ```
 
@@ -273,12 +281,16 @@ no flag parameters, tagged unions, casts with their why). Also:
 - No runtime checks of typed values from our own modules.
 - No module-level state; caches: [testing.md](testing.md) rule 8.
 - No English in state (`""`; the view renders a message). No text keys built by hand (`` `person:${id}` ``): a key
-  comes from `callerKey`, `partyKey` or `sourceKey`; stored or compared, a tagged union or two columns. Import the owner's constant (`ThisDevice.name`), never a kind name written out.
+  comes from `callerKey`, `partyKey` or `sourceKey` and is typed as one (`CallerKey`, `PartyKey`, `SourceKey`), so a
+  text where a key belongs doesn't compile; stored or compared, a tagged union or two columns.
+- Ids come typed: params, rows and answers carry their brands through their schemas. A cast to a brand happens only
+  where the value is made (names.md "Ids, keys and fields"), with its why. Import the owner's constant
+  (`ThisDevice.name`), never a kind name written out.
 - Use Chord's primitive (`keyedEntries`, `self.follow`, lists), never a hand-made one.
 
 ## 8. Latency and cost
 
-- A change costs what it changed: keep unchanged row objects (`mapShared`, `notes/server.ts:156-163`); equal derived
+- A change costs what it changed: keep unchanged row objects (`mapShared`, `notes/server.ts:157-164`); equal derived
   arguments keep a query.
 
 ## 9. Footguns
@@ -288,9 +300,9 @@ away"; [harness.md](harness.md#footguns) shows a part).
 
 ```ts
 // A capped plain list: runs for every holder, hides row 1,001
-items: self.liveQuery(store.items.of, { thing }, { first: 1000 })
+items: self.liveQuery(store.items.ofThing, { thing }, { first: 1000 })
 // right: state `items: listOf(Item)`, built in its builder (only for callers granted it)
-items: () => self.list("items", [[store.items.of, { thing }]], { first: 50 }).value
+items: () => self.list("items", [[store.items.ofThing, { thing }]], { first: 50 }).value
 
 // An access check of your own
 add: (args, ctx) => { if (!granted.has("write")) throw forbidden("…"); … }
@@ -300,7 +312,7 @@ add: (args, ctx) => store.add({ thing, ...args, author: caller }, ctx)
 // A touch as a put: wakes every reader
 tx.put(rows, { ...row, seenAt: now })
 // right
-tx.update(rows, { thing, id }, { seenAt: now })
+tx.update(rows, { thing, item }, { seenAt: now })
 
 // A value changed after Chord got it: nothing updates
 state.rows.push(row); return state;
@@ -331,22 +343,22 @@ methods: { change: method(…) }, ticks: { edit: { label, gives: ["change"] } }
 ## 10. Reference code
 
 Under `apps/p4/plugins/`.
-- **notes**: `contract.ts:60-97`, `store.ts:34-145`, `server.ts:31-63` (`thingServer`), `server.ts:87-108` (a list
-  per caller with joined names), `server.ts:114-142` (a page read now), `messages.ts:11-36`, `web.tsx:11-22`.
+- **notes**: `contract.ts:68-105`, `store.ts:37-151`, `server.ts:32-64` (`thingServer`), `server.ts:88-109` (a list
+  per caller with joined names), `server.ts:115-143` (a page read now), `messages.ts:11-36`, `web.tsx:11-22`.
 - **tools**: `contract.ts:14-25` (agents-only flag ticks, `nearest`), `server.ts:9-11` (the minimal `thingServer`).
-- **environments**: `contract.ts:17-39` (an interface, a kind implementing it), `contract.server.ts:28-67` (a
-  cross-plugin rule), `machines.ts:24-72` (constant admissions over `givesTo`).
+- **environments**: `contract.ts:29-54` (an interface, a kind implementing it), `contract.server.ts:38-77` (a
+  cross-plugin rule), `machines.ts:27-76` (constant admissions over `givesTo`).
 - **secrets**: `contract.server.ts:25-62` (plaintext zeroed in `finally`), `server.ts:133-246` (pending write and
   startup recovery), `server.ts:255-305` (persisted-value and key-custodian trust boundaries).
-- **sign-in**: `mine.ts:11-41` (a person's own list), `sign-ins.ts:121-143` (a timed job off a live query).
-- **backup**: `store.ts:276-295` (field-by-field comparison), `targets.ts:43-69`, `:81-96` (an extension registry
+- **sign-in**: `mine.ts:11-41` (a person's own list), `sign-ins.ts:161-183` (a timed job off a live query).
+- **backup**: `store.ts:293-312` (field-by-field comparison), `targets.ts:43-69`, `:81-96` (an extension registry
   with a schema per type).
 
 ## 11. Don't copy
 
-- `environments/worker.ts:91-109`, `environments/hosts.ts:13-17`, `providers/registries.ts:11-29`,
+- `environments/worker.ts:99-117`, `environments/hosts.ts:13-17`, `providers/registries.ts:11-29`,
   `backup/targets.ts:71-79`: hand-made keyed compose (footgun above).
-- `providers/session-models.ts:285-297`: a caller built by hand (use `callerOfPrincipal`) and `now[ws] === undefined`
+- `providers/session-models.ts:303-315`: a caller built by hand (use `callerOfPrincipal`) and `now[ws] === undefined`
   (a prototype key passes; use `Object.hasOwn`).
 - History in comments, also in the model files: `notes/messages.ts:1`, `notes/worker.ts:6`,
   `notes/test/server.test.ts:490`, backup's headers, `runner/local-runner.ts:4`.

@@ -14,12 +14,13 @@
 
 import assert from "node:assert/strict";
 import { describe, it, mock } from "node:test";
-import { type Context, BACKGROUND_CONTEXT as context, withCancel } from "@earendil-works/p4/v1";
+import { type Context, BACKGROUND_CONTEXT as context, type SessionId, withCancel } from "@earendil-works/p4/v1";
 import { ServerRuntime } from "@earendil-works/p4/v1/server";
+import { ids } from "@earendil-works/p4/v1/testing";
 import { eventually } from "../../../test/until.ts";
 import { ThingsStore } from "../../things/contract.server.ts";
 import { CatchUp, holdWorker, type WorkerHold } from "../catch-up.ts";
-import { type BackupStatus, SessionBackup } from "../contract.ts";
+import { type BackupStatus, type BackupTargetId, SessionBackup } from "../contract.ts";
 import { BackupStore } from "../store.ts";
 import {
 	archive,
@@ -33,25 +34,27 @@ import {
 } from "./backup-world.ts";
 
 /** The sessions a test makes: `a` and `b` live, `c` archived. */
-type Sessions = { readonly a: string; readonly b: string; readonly c: string };
+type Sessions = { readonly a: SessionId; readonly b: SessionId; readonly c: SessionId };
 
 /**
  * Runs `test` with sessions `a`, `b` and `c` (archived) and a folder target chosen; backup itself is off by default.
  */
-async function withSessions(test: (world: BackupWorld, s: Sessions, target: string) => Promise<void>): Promise<void> {
+async function withSessions(
+	test: (world: BackupWorld, s: Sessions, target: BackupTargetId) => Promise<void>,
+): Promise<void> {
 	await withBackup(async (world) => {
 		const s = { a: await newSession(world, "a"), b: await newSession(world, "b"), c: await newSession(world, "c") };
 		await archive(world, s.c);
 		await setTarget(world, folderChoice(world));
-		await test(world, s, (await targetOf(world))!.id);
+		await test(world, s, (await targetOf(world))!.target);
 	});
 }
 
 /** What the catch-up has pending over every page, the due and given-up sessions sorted. */
 async function pending({ t }: BackupWorld) {
 	const catchUp = await t.host.get(CatchUp, {}, context);
-	const due: string[] = [];
-	const givenUp: string[] = [];
+	const due: SessionId[] = [];
+	const givenUp: SessionId[] = [];
 	let waiting = 0;
 	let after: string | undefined;
 	do {
@@ -68,11 +71,11 @@ async function pending({ t }: BackupWorld) {
 const sorted = (...ids: string[]) => ids.sort();
 
 /** Session `session`'s worker reports `state`, for `target` when given, through the door. */
-async function report({ t }: BackupWorld, session: string, state: BackupStatus["state"], target?: string) {
+async function report({ t }: BackupWorld, session: SessionId, state: BackupStatus["state"], target?: BackupTargetId) {
 	await t.root(
 		async (ctx) =>
 			(await ctx.get(SessionBackup, {})).report(
-				{ status: { state, at: 1 }, ...(target === undefined ? {} : { target }) },
+				{ status: { state, reportedAt: ids.epochMs(1) }, ...(target === undefined ? {} : { target }) },
 				ctx,
 			),
 		context,
@@ -81,16 +84,19 @@ async function report({ t }: BackupWorld, session: string, state: BackupStatus["
 }
 
 /** Session `session` failed to catch up. */
-async function failed({ t }: BackupWorld, session: string) {
+async function failed({ t }: BackupWorld, session: SessionId) {
 	await (await t.host.get(CatchUp, {}, context)).failed({ session, error: "no worker" }, context);
 }
 
 /** Session `session`'s stored backup state. */
-async function stateOf({ t }: BackupWorld, session: string) {
+async function stateOf({ t }: BackupWorld, session: SessionId) {
 	return (await (await t.host.get(BackupStore, {}, context)).states.one.page({ session }, 1, context)).items[0]?.state;
 }
 
 const MINUTE = 60 * 1000;
+/** A target other than the one chosen: the backup's own brand, made here for the test. */
+const ANOTHER = "another" as BackupTargetId;
+
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
@@ -100,13 +106,13 @@ describe("the sessions pending", () => {
 			assert.deepEqual((await pending(world)).due, sorted(a, b));
 			// Not caught up: still uploading, synced for another target, or with none named.
 			await report(world, a, { kind: "uploading" }, target);
-			await report(world, a, { kind: "synced" }, "another");
+			await report(world, a, { kind: "synced" }, ANOTHER);
 			await report(world, a, { kind: "synced" });
 			assert.deepEqual((await pending(world)).due, sorted(a, b));
 			await report(world, a, { kind: "synced" }, target);
 			assert.deepEqual((await pending(world)).due, [b]);
 			// A late report for another target (one chosen before) leaves it caught up.
-			await report(world, a, { kind: "synced" }, "another");
+			await report(world, a, { kind: "synced" }, ANOTHER);
 			assert.deepEqual((await pending(world)).due, [b]);
 		});
 	});
@@ -115,7 +121,7 @@ describe("the sessions pending", () => {
 		await withSessions(async (world, { a, b, c }) => {
 			assert.equal((await pending(world)).due.includes(c), false);
 			const store = await world.t.host.get(ThingsStore, {}, context);
-			await store.setArchived({ parent: world.pi, thing: c, archived: false }, context);
+			await store.setArchived({ parent: world.pi, workspace: c, archived: false }, context);
 			assert.deepEqual((await pending(world)).due, sorted(a, b, c));
 		});
 	});
@@ -126,7 +132,7 @@ describe("the sessions pending", () => {
 			await setTarget(world, null);
 			assert.deepEqual(await pending(world), { due: [], waiting: 0, givenUp: [] });
 			await setTarget(world, folderChoice(world));
-			assert.notEqual((await targetOf(world))?.id, target);
+			assert.notEqual((await targetOf(world))?.target, target);
 			assert.deepEqual((await pending(world)).due, sorted(a, b));
 		});
 	});
@@ -223,7 +229,7 @@ describe("a report", () => {
 			// target's catch-up, which then counted the session caught up.
 			await setTarget(world, null);
 			await setTarget(world, folderChoice(world));
-			const target = (await targetOf(world))!.id;
+			const target = (await targetOf(world))!.target;
 			assert.notEqual(target, previous);
 			const catchUp = await world.t.host.get(CatchUp, {}, context);
 			const settled = catchUp.settle({ session: a }, context);
@@ -236,7 +242,7 @@ describe("a report", () => {
 
 describe("a session removed", () => {
 	/** Whether the server's store holds a caught-up row of `session`, as a backup of it would (its export). */
-	async function kept({ t }: BackupWorld, session: string): Promise<boolean> {
+	async function kept({ t }: BackupWorld, session: SessionId): Promise<boolean> {
 		const { store } = (await t.host.registry(ServerRuntime, context)).value;
 		for await (const part of store.export(context)) {
 			if (part.kind === "put" && part.table.endsWith("backup.caught-up") && part.row.session === session)
@@ -261,7 +267,7 @@ describe("a session removed", () => {
 			);
 			await failed(world, a);
 			await (await world.t.host.get(CatchUp, {}, context)).reported(
-				{ session: b, status: { state: { kind: "synced" }, at: 2 }, target },
+				{ session: b, status: { state: { kind: "synced" }, reportedAt: ids.epochMs(2) }, target },
 				context,
 			);
 			assert.deepEqual([await kept(world, a), await kept(world, b)], [false, false]);
@@ -301,7 +307,7 @@ describe("holding a session's worker", () => {
 		] as const) {
 			const answer = await holdWorker(
 				{ host: hostThat(async () => ({})), settle: async () => kind },
-				"s1",
+				ids.session("s1"),
 				60_000,
 				context,
 			);
@@ -312,7 +318,7 @@ describe("holding a session's worker", () => {
 	it("fails a worker that does not start, or does not settle within its bound", async () => {
 		const refused = await holdWorker(
 			{ host: hostThat(() => Promise.reject(new Error("no runner"))), settle: () => new Promise(() => {}) },
-			"s1",
+			ids.session("s1"),
 			60_000,
 			context,
 		);
@@ -322,7 +328,12 @@ describe("holding a session's worker", () => {
 			new Promise((_resolve, reject) =>
 				ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason)),
 			);
-		const late = await holdWorker({ host: hostThat(never), settle: () => new Promise(() => {}) }, "s1", 50, context);
+		const late = await holdWorker(
+			{ host: hostThat(never), settle: () => new Promise(() => {}) },
+			ids.session("s1"),
+			50,
+			context,
+		);
 		assert.deepEqual(late, { kind: "failed", error: "no settled state in 0.05 s" });
 	});
 
@@ -332,7 +343,12 @@ describe("holding a session's worker", () => {
 			new Promise((_resolve, reject) =>
 				ctx.abortSignal?.addEventListener("abort", () => reject(ctx.abortSignal?.reason)),
 			);
-		const held = holdWorker({ host: hostThat(never), settle: () => new Promise(() => {}) }, "s1", 60_000, cancelled);
+		const held = holdWorker(
+			{ host: hostThat(never), settle: () => new Promise(() => {}) },
+			ids.session("s1"),
+			60_000,
+			cancelled,
+		);
 		cancel(new Error("the run ended"));
 		await assert.rejects(held, /the run ended/);
 	});
