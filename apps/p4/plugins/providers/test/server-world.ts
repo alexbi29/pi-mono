@@ -17,12 +17,10 @@ import {
 	type Ctx,
 	BACKGROUND_CONTEXT as context,
 	defineFacet,
-	defineTable,
 	eq,
 	type Host,
 	json,
 	type KindName,
-	local,
 	method,
 	obj,
 	opt,
@@ -30,10 +28,12 @@ import {
 	Plain,
 	type PluginFacet,
 	type Provider,
+	plugin,
 	queries,
 	query,
 	type Reference,
 	SessionId,
+	SessionWorkspace,
 	sessionOf,
 	str,
 	until,
@@ -44,6 +44,11 @@ import { ids } from "@earendil-works/p4/v1/testing";
 import { within } from "../../../test/until.ts";
 import { FileVaultKind } from "../../secrets/contract.ts";
 import secretsFacet from "../../secrets/server.ts";
+import { serveAgentThing } from "../../sessions/agent-thing.ts";
+import { serveAgentThings } from "../../sessions/agent-things.ts";
+import { serveDefaults } from "../../sessions/defaults.ts";
+import { serveSessionWorkspace } from "../../sessions/session.ts";
+import { serveStore } from "../../sessions/store.ts";
 import { ThingsStore } from "../../things/contract.server.ts";
 import { NO_PARENT } from "../../things/tables.ts";
 import { Board } from "../../things/test/kinds.ts";
@@ -62,14 +67,29 @@ import { modelProviderFlow, type SignInLabels } from "../credential-flows.ts";
 import providersFacet from "../server.ts";
 import { own } from "./own-ids.ts";
 
+const providersTestPlugin = plugin("providers-test");
+
+/**
+ * The sessions plugin's parts a worker's harness needs on this server: its store, the session workspace kind with its
+ * agent thing, Defaults (a session's make reads the nearest) and `AgentThings`; not its `SessionAccess` (the test
+ * serves its own answers) or its start pass (this tier starts no workers).
+ */
+const sessionsLite = defineFacet((host) => {
+	serveStore(host);
+	serveAgentThing(host);
+	serveSessionWorkspace(host);
+	serveDefaults(host);
+	serveAgentThings(host);
+});
+
 /** A person's principal. */
 export type Person = Extract<P4Principal, { kind: "person" }>;
 
 /** Who sets things up in the tests. */
-const BY = { kind: "plugin", plugin: ids.plugin("test") } as const;
+const BY = { kind: "plugin", plugin: ids.plugin("test.maker") } as const;
 
 /** The test's `SessionAccess` answers: who is let in on a session's agent thing, with which ticks. */
-const TestAgents = local("providers-test.agents", {
+const TestAgents = providersTestPlugin.local("agents", {
 	version: 1,
 	params: {},
 	members: {
@@ -96,6 +116,11 @@ export type ProvidersServer = {
 	 * put in (a session's workspace has the session's id); its id.
 	 */
 	workspace(name: string, parent?: WorkspaceId): Promise<SessionId>;
+	/**
+	 * A real session named `name` under `parent` (Pi), made by the sessions plugin's session kind (its agent thing and
+	 * its own agents' row in its make's commit): what a worker's harness needs, the session's objects; its id.
+	 */
+	session(name: string, parent?: WorkspaceId): Promise<SessionId>;
 	/** Lets `principal` in on session `session`'s agent thing (`SessionAccess` answers it), or takes them out. */
 	agent(session: SessionId, principal: P4Principal, letIn: boolean): Promise<void>;
 	/** Runs `fn` as `principal` with their `CredentialSignIn`. */
@@ -146,7 +171,8 @@ async function startProvidersServer(
 			name: "p4.server",
 			facet: defineFacet((host) =>
 				host.serve(ServerRuntime, {
-					// Things reads the machine, Secrets the data directory, and Providers the host after startup.
+					// Things reads the machine, Secrets the data directory, Providers the host after startup, and the
+					// sessions plugin's store the work root (a session's folder).
 					compose: () =>
 						({
 							machine: { user: "ann", hostname: "test" },
@@ -154,12 +180,14 @@ async function startProvidersServer(
 								return w!.host;
 							},
 							dataDir,
+							workRoot: join(root, "work"),
 						}) as unknown as ServerRuntime,
 				}),
 			),
 		},
-		{ name: "@earendil-works/p4-providers", facet: providersFacet },
-		{ name: "@earendil-works/p4-secrets", facet: secretsFacet },
+		{ name: "p4.sessions", facet: sessionsLite },
+		{ name: "p4.providers", facet: providersFacet },
+		{ name: "p4.secrets", facet: secretsFacet },
 		{ name: "providers-test", facet: testFacet(providers) },
 		...more,
 	];
@@ -206,15 +234,28 @@ async function startProvidersServer(
 		pi,
 		person: async (name, workspace = pi) => {
 			const id = await things.createPerson({ name, madeBy: BY }, context);
-			await things.putParty({ workspace, party: { kind: "person", person: id }, source: BY }, context);
+			await things.setRole(
+				{ workspace, party: { kind: "person", person: id }, role: "editor", source: BY, by: BY },
+				context,
+			);
 			return { kind: "person", person: id, name };
 		},
+		session: async (name, parent = pi) =>
+			sessionOf(
+				await things.makeWorkspace(
+					{ kind: SessionWorkspace.name, workspace: parent, name, input: {}, by: BY },
+					context,
+				),
+			),
 		workspace: async (name, parent = pi) => {
 			// A session's workspace has the session's id.
 			const id = sessionOf(
 				await things.makeWorkspace({ kind: Plain.name, workspace: parent, name, input: {}, by: BY }, context),
 			);
-			await things.putParty({ workspace: id, party: { kind: "agent", session: id }, source: BY }, context);
+			await things.setRole(
+				{ workspace: id, party: { kind: "agent", session: id }, role: "editor", source: BY, by: BY },
+				context,
+			);
 			return id;
 		},
 		agent: async (session, principal, letIn) => {
@@ -253,19 +294,8 @@ async function startProvidersServer(
 export function storedProvider(w: Pick<World, "path">, provider: ProviderId) {
 	using db = new DatabaseSync(w.path, { readOnly: true });
 	return db
-		.prepare(`SELECT * FROM "providers.model-providers:providers.model-providers" WHERE provider = ?`)
+		.prepare(`SELECT * FROM "p4.providers.model-providers:p4.providers.model-providers" WHERE provider = ?`)
 		.get(provider);
-}
-
-/** How many crash-recovery records remain for model provider `provider`. */
-export function storedPendingCredentialCount(w: Pick<World, "path">, provider: ProviderId): number {
-	using db = new DatabaseSync(w.path, { readOnly: true });
-	const row = db
-		.prepare(
-			`SELECT COUNT(*) AS count FROM "providers.model-providers:providers.pending-credentials" WHERE provider = ?`,
-		)
-		.get(provider) as { count: number };
-	return row.count;
 }
 
 /** Whether `value` is attempt `attempt` waiting for an answer, done, or ended. */
@@ -275,7 +305,7 @@ function settled(value: Attempt | null, attempt: AttemptId): boolean {
 }
 
 /** One row per caller let in on a session's agent thing, with its ticks. */
-const Answers = defineTable("providers-test.answers", {
+const Answers = providersTestPlugin.table("answers", {
 	version: 1,
 	columns: { session: SessionId, callerKey: CallerKey, ticks: json(arr(str()), { version: 1 }) },
 	key: ["session", "callerKey"],

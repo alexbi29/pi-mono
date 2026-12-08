@@ -1,8 +1,9 @@
 // The plans of the things store's named queries (testing.md rule 6), as SQLite runs them: each read (its first page and
 // the page after a bookmark) searches the index its comment names, or the key, with no temporary B-tree; the reads of
 // the writes that look rows up (an unlink that removes the thing, the cleanup by source, a tick set, an invite made and
-// a guest's redemption, a workspace's removal, a move and its report) search an index too. No table of the store is read whole (what is due
-// after a commit is Chord's persisted jobs). The notes store's queries are checked with their plugin.
+// a guest's redemption, a workspace's removal, a move and its report) search an index too. No table of the store is
+// read whole (what is due after a commit is Chord's persisted jobs). The notes store's queries are checked with their
+// plugin.
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -42,22 +43,25 @@ describe("the plans of the things store's queries", () => {
 			onError: (e) => assert.fail(e.kind),
 		});
 		try {
-			await host.load([THINGS, RUNTIME, BOARD, { name: "@earendil-works/p4-notes", facet: notesServer }], context);
+			await host.load([THINGS, RUNTIME, BOARD, { name: "p4.notes", facet: notesServer }], context);
 			const things = await host.get(ThingsStore, {}, context);
-			const by: Source = { kind: "plugin", plugin: ids.plugin("test") };
+			const by: Source = { kind: "plugin", plugin: ids.plugin("test.maker") };
 			const pi = (await things.workspaces.children.page({ parent: NO_PARENT }, 1, context)).items[0]!.workspace;
 			const plain = (name: string, parent: WorkspaceId) =>
-				things.makeWorkspace({ kind: ids.kind("things.plain"), workspace: parent, name, input: {}, by }, context);
+				things.makeWorkspace(
+					{ kind: ids.kind("p4.things.plain"), workspace: parent, name, input: {}, by },
+					context,
+				);
 			const team = await plain("team", pi);
 			await plain("other", pi);
 			const ann = await things.createPerson({ name: "Ann", madeBy: by }, context);
 			await things.createPerson({ name: "Ben", madeBy: by }, context);
-			const group = await things.makeGroup({ name: "g", managedBy: { kind: "people" }, outside: false }, context);
+			const group = await things.makeGroup({ name: "g", managedBy: { kind: "people" } }, context);
 			await things.addToGroup({ group, person: ann, source: by }, context);
 			const ben = await things.createPerson({ name: "Ben", madeBy: { kind: "person", person: ann } }, context);
 			await things.addToGroup({ group, person: ben, source: { kind: "person", person: ann } }, context);
 			const idList: ThingId[] = [];
-			for (const workspace of [team, team, pi]) {
+			for (const workspace of [team, team, pi, pi]) {
 				idList.push(
 					await things.make(
 						{ kind: Board.name, name: "b", workspace, input: {}, by: { kind: "person", person: ann } },
@@ -69,18 +73,31 @@ describe("the plans of the things store's queries", () => {
 				{ kind: "person", person: ann },
 				{ kind: "group", group },
 			] as const) {
-				await things.putParty({ workspace: team, party, source: by }, context);
-				await things.setSwitch({ workspace: team, item: { kind: "party", party }, shown: true }, context);
+				await things.setRole({ workspace: team, party, role: "editor", source: by, by: by }, context);
 			}
 			await things.setSwitch({ workspace: team, item: { kind: "thing", thing: idList[2]! }, shown: false }, context);
-			// Second rows, so the multi-row queries below read a next page too: a second link of one thing, Ann put in
-			// a second workspace and into a second group.
+			await things.setSwitch({ workspace: team, item: { kind: "thing", thing: idList[3]! }, shown: true }, context);
+			// Second rows, so the multi-row queries below read a next page too: a row on one thing, Ann given a role in
+			// a second workspace and put into a second group.
 			const other = (await things.workspaces.children.page({ parent: pi }, 10, context)).items.find(
 				({ name }) => name === "other",
 			)!.workspace;
-			await things.link({ workspace: other, thing: idList[0]! }, context);
-			await things.putParty({ workspace: other, party: { kind: "person", person: ann }, source: by }, context);
-			const second = await things.makeGroup({ name: "h", managedBy: { kind: "people" }, outside: false }, context);
+			await things.setRole(
+				{
+					workspace: team,
+					thing: idList[0]!,
+					party: { kind: "person", person: ann },
+					role: "viewer",
+					source: by,
+					by,
+				},
+				context,
+			);
+			await things.setRole(
+				{ workspace: other, party: { kind: "person", person: ann }, role: "editor", source: by, by: by },
+				context,
+			);
+			const second = await things.makeGroup({ name: "h", managedBy: { kind: "people" } }, context);
 			await things.addToGroup({ group: second, person: ann, source: by }, context);
 			const { thing: notebook } = await makeThing(
 				await host.get(Things, {}, context),
@@ -93,9 +110,9 @@ describe("the plans of the things store's queries", () => {
 			await notes.setOrder({ notebook, order: "oldest" }, context);
 			const people = await host.get(People, {}, context);
 			await things.setDefaultApp({ app: ids.view("test.home") }, context);
-			const T = "things.store:things";
+			const T = "p4.things.store:p4.things";
 			const cases: readonly (readonly [string, readonly Read[], string | undefined])[] = [
-				["things.one", first(things.things.one, { thing: idList[0]! }), undefined],
+				["p4.things.one", first(things.things.one, { thing: idList[0]! }), undefined],
 				["things.ofIds", pages(things.things.ofIds, { things: [idList[0]!, idList[1]!, "none"] }), undefined],
 				[
 					"things.ofMaker",
@@ -106,20 +123,14 @@ describe("the plans of the things store's queries", () => {
 				["workspaces.children", pages(things.workspaces.children, { parent: pi }), `${T}.workspaces:children`],
 				[
 					"workspaces.ofKind",
-					first(things.workspaces.ofKind, { kind: ids.kind("things.plain") }),
+					first(things.workspaces.ofKind, { kind: ids.kind("p4.things.plain") }),
 					`${T}.workspaces:by_name`,
 				],
-				["links.one", first(things.links.one, { workspace: team, thing: idList[0]! }), undefined],
-				["links.here", pages(things.links.here, { workspace: team }), undefined],
-				["links.where", pages(things.links.where, { thing: idList[0]! }), `${T}.links:by_thing`],
-				["workspaceMembers.here", pages(things.workspaceMembers.here, { workspace: team }), undefined],
-				[
-					"workspaceMembers.where",
-					pages(things.workspaceMembers.where, { partyKey: `person/${ann}` }),
-					`${T}.workspace-members:archived_party`,
-				],
+				["places.one", first(things.places.one, { thing: idList[0]! }), undefined],
+				["places.here", pages(things.places.here, { workspace: team }), `${T}.places:by_workspace`],
+				["roles.at", pages(things.roles.at, { at: team }), undefined],
+				["roles.ofParty", pages(things.roles.ofParty, { partyKey: `person/${ann}` }), `${T}.roles:archived_party`],
 				["switches.here", pages(things.switches.here, { workspace: team }), undefined],
-				["ticks.here", pages(things.ticks.here, { workspace: team }), undefined],
 				["persons.one", first(things.persons.one, { person: ann }), undefined],
 				["persons.owners", first(things.persons.owners, {}), `${T}.persons:by_owner`],
 				["personNames.ofIds", pages(things.personNames.ofIds, { persons: [ann, ben, "none"] }), undefined],
@@ -142,12 +153,12 @@ describe("the plans of the things store's queries", () => {
 				[
 					"notes.ofNotebook newest",
 					pages(notes.notes.ofNotebook, { notebook, order: "newest" }),
-					"notes.store:notes.rows:by_time",
+					"p4.notes.store:p4.notes.rows:by_time",
 				],
 				[
 					"notes.ofNotebook oldest",
 					pages(notes.notes.ofNotebook, { notebook, order: "oldest" }),
-					"notes.store:notes.rows:by_time",
+					"p4.notes.store:p4.notes.rows:by_time",
 				],
 				["orders.ofNotebook", first(notes.orders.ofNotebook, { notebook }), undefined],
 			];
@@ -175,18 +186,17 @@ describe("the plans of the things store's queries", () => {
 			const sub = await plain("sub", team);
 			await things.make({ kind: Board.name, name: "b", workspace: sub, input: {}, by }, context);
 			for (const write of [
-				() => things.unlink({ workspace: pi, thing: idList[2]! }, context),
+				() => things.remove({ workspace: pi, thing: idList[2]! }, context),
 				() => things.deleteEverythingFrom({ source: by }, context),
 				() =>
-					things.setTick(
-						{ workspace: team, thing: team, party: { kind: "everyone" }, tick: "link", gives: true },
+					things.setRole(
+						{ workspace: team, party: { kind: "person", person: ben }, role: "viewer", source: by, by },
 						context,
 					),
-				// An invite made (its sweep: the expired links, oldest first) and a guest's redemption (the Guests group by
-				// manager and outside).
-				() => things.createInvite({ workspace: team, note: "x", role: "guest", by }, context),
+				// An invite made (its sweep: the expired links, oldest first) and a redemption (a row by the link).
+				() => things.createInvite({ workspace: team, note: "x", role: "viewer", by }, context),
 				async () => {
-					const link = await things.createInvite({ workspace: team, role: "guest", by }, context);
+					const { link } = await things.createInvite({ workspace: team, role: "viewer", by }, context);
 					await things.redeemInvite({ link, name: "y" }, context);
 				},
 				async () => {
@@ -194,15 +204,15 @@ describe("the plans of the things store's queries", () => {
 					await eventually(
 						() =>
 							unrecorded(
-								`SELECT count(*) AS n FROM chord_documents WHERE namespace = 'chord.jobs' AND kind = 'things.remove' AND retired_at IS NULL`,
+								`SELECT count(*) AS n FROM chord_documents WHERE namespace = 'chord.jobs' AND kind = 'p4.things.remove' AND retired_at IS NULL`,
 							).get()!.n,
 						(n) => n === 0,
 					);
 				},
 			]) {
 				for (const plan of await plansOf(write)) {
-					// A cache's read-back binds its keys as one JSON array (`json_each`, aliased `j`): a scan of that array only;
-					// a bloom filter over it is a filter, not a scan.
+					// A cache's read-back binds its keys as one JSON array (`json_each`, aliased `j`): a scan of that array
+					// only; a bloom filter over it is a filter, not a scan.
 					for (const step of plan.filter(
 						(each) => !/^(LIST SUBQUERY|SCAN json_each|SCAN j VIRTUAL TABLE|CREATE BLOOM FILTER)/.test(each),
 					)) {
@@ -216,7 +226,7 @@ describe("the plans of the things store's queries", () => {
 			const kids = await plain("kids", other);
 			const session = await things.makeWorkspace(
 				{
-					kind: ids.kind("things.plain"),
+					kind: ids.kind("p4.things.plain"),
 					workspace: kids,
 					name: "s",
 					input: {},
@@ -225,8 +235,8 @@ describe("the plans of the things store's queries", () => {
 				context,
 			);
 			const agent = { kind: "agent", session: sessionOf(session) } as const;
-			await things.putParty({ workspace: other, party: agent, source: by }, context);
-			await things.setSwitch({ workspace: other, item: { kind: "party", party: agent }, shown: false }, context);
+			await things.setRole({ workspace: other, party: agent, role: "editor", source: by, by: by }, context);
+			await things.setRole({ workspace: pi, party: agent, role: "none", source: by, by }, context);
 			await things.make({ kind: Board.name, name: "b", workspace: session, input: {}, by }, context);
 			const archivePlans = await plansOf(async () => {
 				await things.setArchived({ parent: other, workspace: kids, archived: true }, context);
@@ -244,10 +254,9 @@ describe("the plans of the things store's queries", () => {
 					assert.ok(!/:live \(archivedAt=\?\)$/.test(step), plan.join(" | "));
 				}
 			}
-			// A guest's redemption finds the Guests group in the groups cache by its manager and `outside` (index
-			// `outsideOf`, mirroring `outside_of`): no read of the groups table by manager.
+			// A guest's redemption reads no group by its manager (`by_manager`, `outside_of`): the cache answers.
 			const guestPlans = await plansOf(async () => {
-				const link = await things.createInvite({ workspace: other, role: "guest", by }, context);
+				const { link } = await things.createInvite({ workspace: other, role: "viewer", by }, context);
 				await things.redeemInvite({ link, name: "z" }, context);
 			});
 			assert.ok(

@@ -1,9 +1,9 @@
 // The things layer's lists on the page (target §14, §18): one hook per list object of `lists.ts`, `useSelection` for a
 // registered Selection (one generic hook, `SelectionList`), and `useLocate`. A workspace's children are its hold's
 // (`useWorkspace(id).ref.children`). Each holds its object through `useHeld` (the page's one reference per params) and
-// answers loading, failed (the hold itself refused), denied (not present there; for the pickers, neither Manage people
-// nor Manage ticks), or ready with its rows: a whole list (`WholeHold`: things, the management listing, people, the
-// people and groups picker, the linkable list) with every row, one object for every component and screen asking it; a
+// answers loading, failed (the hold itself refused), denied (not present there; for the pickers, no Share there), or
+// ready with its rows: a whole list (`WholeHold`: things, the management listing, people, the people and groups
+// picker) with every row, one object for every component and screen asking it; a
 // paged one (`PagedHold`: the agents picker's read-now pages; a Selection and the archived fold, one object per screen,
 // `useScreenId` or the `screen` a page-wide caller names) with the rows loaded so far, whether more follow and `more`
 // (a window told with no row while more follow asks its next page itself). The page sorts and filters whole lists
@@ -13,7 +13,6 @@
 import {
 	BACKGROUND_CONTEXT,
 	type Context,
-	type EpochMs,
 	type GroupId,
 	type ParamsOf,
 	type PersonId,
@@ -34,19 +33,20 @@ import {
 	type ArchivedRow,
 	type DescendantRow,
 	DescendantsList,
-	LinkableList,
+	InviteLinks,
+	type LinkRow,
 	type ManagedRow,
 	ManagedThingsList,
-	type PartyRow,
-	PeopleList,
 	PickerList,
 	type PickerRow,
 	SelectionList,
+	ShareList,
+	type ShareRow,
 	type ThingListRow,
 	ThingsList,
 } from "./lists.ts";
 import { Locate, type LocateAnswer, NOT_ASKED } from "./locate.ts";
-import { NO_SINCE, type Selection, type SelectionRow } from "./selection-spec.ts";
+import type { Selection, SelectionRow } from "./selection-spec.ts";
 import { type HoldAnswer, thingHoldOf, useThingHold } from "./thing-page.ts";
 import type { WorkspaceKind } from "./workspace.ts";
 
@@ -105,8 +105,8 @@ export function useThings(
 }
 
 /**
- * The management listing of `workspace` (`ManagedThingsList`), whole: bare rows too for a Hide, Link or Manage ticks
- * holder there; anyone else present gets `useThings`' rows.
+ * The management listing of `workspace` (`ManagedThingsList`), whole: bare rows too for a Move, Hide or Share holder
+ * there; anyone else present gets `useThings`' rows.
  */
 export function useManagedThings(
 	workspace: WorkspaceId,
@@ -119,17 +119,17 @@ export function useManagedThings(
 	});
 }
 
-/** Things the caller may link into `workspace` (`LinkableList`), whole: the page filters them by words. */
-export function useLinkable(
-	workspace: WorkspaceId,
-	filter: { readonly kind?: ListKind } = {},
-): WholeHold<ThingListRow> {
-	return useWhole<ThingListRow, typeof LinkableList>(LinkableList, { workspace, kind: filter.kind?.name ?? NO_KIND });
+/**
+ * The parties with a role at `workspace`, and on `thing` there when given (`ShareList`, target §11, §14): the people
+ * list and Share's, whole.
+ */
+export function usePeople(workspace: WorkspaceId, options: { readonly thing?: ThingId } = {}): WholeHold<ShareRow> {
+	return useWhole<ShareRow, typeof ShareList>(ShareList, { workspace, thing: options.thing ?? ("" as ThingId) });
 }
 
-/** The parties present in `workspace`, under the people rules (`PeopleList`), whole. */
-export function usePeople(workspace: WorkspaceId): WholeHold<PartyRow> {
-	return useWhole<PartyRow, typeof PeopleList>(PeopleList, { workspace });
+/** The open invite links of `workspace` (`InviteLinks`), whole, for its Admins: Share's links list. */
+export function useInviteLinks(workspace: WorkspaceId): WholeHold<LinkRow> {
+	return useWhole<LinkRow, typeof InviteLinks>(InviteLinks, { workspace });
 }
 
 /**
@@ -140,13 +140,14 @@ export function useDescendants(
 	workspace: WorkspaceId,
 	filter: { readonly kinds: readonly Pick<WorkspaceKind, "name">[] },
 ): WholeHold<DescendantRow> {
-	// One text for the set, made again only when the set changes (a source's identity, never a comparison).
+	// One text for the set, joined by `,` (no kind's name holds one), made again only when the set changes (a source's
+	// identity, never a comparison).
 	const kinds = useMemo(
 		() =>
 			filter.kinds
 				.map(({ name }) => name)
 				.sort()
-				.join("/"),
+				.join(","),
 		[filter.kinds],
 	);
 	return useWhole<DescendantRow, typeof DescendantsList>(DescendantsList, { workspace, kinds });
@@ -184,18 +185,18 @@ export function useArchived(workspace: WorkspaceId, options: ListScreen = {}): P
 }
 
 /**
- * A registered Selection's rows as the caller sees them under `under` (`SelectionList`, sending its name), paged, from
- * its screen's `since` (0 when left out: none) on; the hold names its list, so its first answer carries the rows. A new
- * `since` holds another list object. The page merges the rows it keeps open (its open sessions) with these itself.
+ * A registered Selection's rows as the caller sees them under `workspace` (`SelectionList`, sending its name), paged;
+ * the hold names its list, so its first answer carries the rows. The page merges the rows it keeps open (its open
+ * sessions) with these itself.
  */
 export function useSelection(
 	selection: Pick<Selection, "name">,
-	options: { readonly under: WorkspaceId; readonly since?: EpochMs } & ListScreen,
+	options: { readonly workspace: WorkspaceId } & ListScreen,
 ): PagedHold<SelectionRow> {
 	const screen = useView(options);
 	const hold = useThingHold<typeof SelectionList>(
 		SelectionList,
-		{ screen, selection: selection.name, scope: options.under, since: options.since ?? NO_SINCE },
+		{ screen, selection: selection.name, workspace: options.workspace },
 		LIST,
 	);
 	return usePagedHold<SelectionRow>(hold, useWatch(hold.kind === "ready" ? hold.ref.list : undefined));
@@ -233,7 +234,7 @@ export function useLocate(
 	return located ?? LOADING;
 }
 
-/** A paged list's `view`: the caller's `screen`, else the history entry's (`useScreenId`, asked either way: a hook). */
+/** A paged list's screen: the caller's `screen`, else the history entry's (`useScreenId`, asked either way: a hook). */
 export function useView({ screen }: ListScreen): string {
 	const entry = useScreenId();
 	return screen ?? entry;
@@ -250,9 +251,9 @@ const LIST = { follow: ["list"] } as const;
 type WholeContract =
 	| typeof ThingsList
 	| typeof ManagedThingsList
-	| typeof LinkableList
 	| typeof DescendantsList
-	| typeof PeopleList
+	| typeof ShareList
+	| typeof InviteLinks
 	| typeof PickerList;
 
 /** `Type(params)` held as a whole list of `R`, its own row (see `WholeHold`). */

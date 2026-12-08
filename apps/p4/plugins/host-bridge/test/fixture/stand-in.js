@@ -2279,6 +2279,9 @@
 	function reportError(what, error, _context) {
 		console.error(`${what}: ${typeof error === "string" ? error : String(error)}`);
 	}
+	function plugin(name) {
+		return { id: (short) => `${name}.${short}` };
+	}
 
 	// plugins/host-bridge/wire.ts
 	var VERSION = 1;
@@ -2343,7 +2346,7 @@
 			title: str2({ max: TITLE_MAX }),
 			entry: RouteEntry,
 		}),
-		obj2({ kind: lit2("signedOut"), version: lit2(VERSION) }),
+		obj2({ kind: lit2("signedOut"), version: lit2(VERSION), sequence: Sequence }),
 	]);
 	function readHostMessage(value) {
 		const reading = read(value, HOST_KINDS, HostMessage);
@@ -2729,6 +2732,9 @@
 		return location.pathname + location.search;
 	}
 
+	// plugins/host-bridge/plugin.ts
+	var hostBridgePlugin = plugin("p4.host-bridge");
+
 	// plugins/host-bridge/safe-areas.ts
 	var PROPERTIES = [
 		["--safe-area-inset-top", (areas) => areas.insets.top],
@@ -2763,7 +2769,7 @@
 	function isBridgeWrite(now, last) {
 		return now !== void 0 && now.value === last && now.priority === "";
 	}
-	var INSTALLED = /* @__PURE__ */ Symbol.for("p4.host-bridge.layout.v1");
+	var INSTALLED = Symbol.for(hostBridgePlugin.id("layout-v1"));
 	function installed() {
 		return Reflect.get(document, INSTALLED);
 	}
@@ -2792,7 +2798,7 @@
 		if (installation.navigator === void 0) Reflect.deleteProperty(navigator, "windowControlsOverlay");
 		else Object.defineProperty(navigator, "windowControlsOverlay", installation.navigator);
 	}
-	var DATA = /* @__PURE__ */ Symbol.for("p4.host-bridge.overlay.v1");
+	var DATA = Symbol.for(hostBridgePlugin.id("overlay-v1"));
 	function emulateOverlay() {
 		const installation = installed() ?? install(document.documentElement.style);
 		try {

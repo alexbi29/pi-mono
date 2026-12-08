@@ -22,7 +22,6 @@ import {
 	inArray,
 	int,
 	invalid,
-	local,
 	MAIN_CONVERSATION,
 	type MachineId,
 	method,
@@ -41,7 +40,6 @@ import {
 	WorkspaceId,
 } from "@earendil-works/p4/v1";
 import { ServerRuntime, Things } from "@earendil-works/p4/v1/server";
-import { SessionIndexRow } from "./contract.server.ts";
 import {
 	AgentThingId,
 	CompactionOrNull,
@@ -55,6 +53,7 @@ import {
 	StartLocation,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { sessionsPlugin } from "./plugin.ts";
 import {
 	type AgentLine,
 	Agents,
@@ -102,8 +101,8 @@ export const ChoiceRow = obj({
 export type ChoiceRow = Static<typeof ChoiceRow>;
 
 /** The agent thing's store: its rows as named queries (each a key or index search), and every write. */
-export const AgentStore = local("sessions.store", {
-	version: 1,
+export const AgentStore = sessionsPlugin.local("store", {
+	version: 2,
 	params: {},
 	members: {
 		/**
@@ -117,11 +116,6 @@ export const AgentStore = local("sessions.store", {
 			ofSession: obj({ session: SessionId }),
 			pending: obj({}),
 		}),
-		/**
-		 * The sessions there are, by their agent things' rows (`SessionIndex`'s, `contract.server.ts`): one by id; every
-		 * one in id order (index `by_session`).
-		 */
-		index: queries(SessionIndexRow, { one: obj({ session: SessionId }), all: obj({}) }),
 		/** An agent thing's conversations with a choice of their own. */
 		settings: queries(ConversationSetting, { ofAgentThing: obj({ agentThing: AgentThingId }) }),
 		/** An agent thing's reported conversations, newest first. */
@@ -229,16 +223,6 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 						query(Agents)
 							.where((row) => eq(row.pending, 1))
 							.orderBy((row) => row.agentThing),
-				},
-			),
-			index: self.queries(
-				agents,
-				{ map: ({ session }) => ({ session }), reads: ["session"] },
-				{
-					// Index `by_session`.
-					one: ({ session }: { session: SessionId }) => query(Agents).where((row) => eq(row.session, session)),
-					// Index `by_session`.
-					all: (_args: Record<never, never>) => query(Agents).orderBy((row) => row.session),
 				},
 			),
 			settings: self.queries(

@@ -1,32 +1,19 @@
-// The end-to-end walk's test plugin (ERNDL-1250 test 18): a model provider kind (`walk.provider`: its worker part gives
-// a faux provider scripted with the notes tools' turn), the session worker's object a test sends to the agent
-// through (`Walk`), and a gate on the server a script's `walk_wait` call waits at (`WalkGate`), so a test changes a tick
-// while the script waits.
+// The end-to-end walk's test plugin (ERNDL-1250 test 18): a model provider kind (`p4-test-walk.provider`: its worker
+// part gives a faux provider scripted with the notes tools' turn), the session worker's object a test sends to the
+// agent through (`Walk`), and a gate on the server a script's `walk__wait` call waits at (`WalkGate`), so a test changes
+// a tick while the script waits.
 
-import {
-	arr,
-	bool,
-	defineThing,
-	method,
-	type NotebookId,
-	obj,
-	remote,
-	Server,
-	Session,
-	SessionId,
-	str,
-} from "@earendil-works/p4/v1";
+import { arr, bool, method, type NotebookId, obj, Server, Session, SessionId, str } from "@earendil-works/p4/v1";
+import { walkPlugin } from "./plugin.ts";
 
 /** A model provider for the walk: the agents use it. */
-export const WalkProvider = defineThing("walk.provider", {
+export const WalkProvider = walkPlugin.thing("provider", {
 	version: 1,
-	makers: "plugin",
-	ticks: { use: { label: { namespace: "walk", key: "use", params: [] }, for: "agents" } },
-	defaultTicks: { agents: ["use"] },
+	ticks: { use: { label: { namespace: walkPlugin.name, key: "use", params: [] }, for: "agents", atLeast: "viewer" } },
 });
 
 /** The session worker's object a test sends to the agent through (the server only). */
-export const Walk = remote("walk.walk", {
+export const Walk = walkPlugin.remote("walk", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: ({ session }) => Session({ session }),
@@ -39,8 +26,8 @@ export const Walk = remote("walk.walk", {
 	},
 });
 
-/** The gate a script waits at: entered by the script's `walk_wait`, opened by the test. */
-export const WalkGate = remote("walk.gate", {
+/** The gate a script waits at: entered by the script's `walk__wait`, opened by the test. */
+export const WalkGate = walkPlugin.remote("gate", {
 	version: 1,
 	params: {},
 	hostAddress: () => Server(),

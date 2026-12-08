@@ -21,7 +21,6 @@ import {
 	type FacetHost,
 	int,
 	invalid,
-	local,
 	type MessageData,
 	method,
 	obj,
@@ -37,7 +36,6 @@ import { type PutBatchResult, Things } from "@earendil-works/p4/v1/server";
 import {
 	Begun,
 	CHUNK_BYTES,
-	type ChosenTarget,
 	CopyId,
 	type CopyMeta,
 	copyName,
@@ -45,10 +43,12 @@ import {
 	NO_TARGET,
 	PutResult,
 	SESSION_GONE,
+	type TargetChoice,
 	UNREACHABLE,
 	UploadId,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { backupPlugin } from "./plugin.ts";
 import { BackupStore } from "./store.ts";
 import { StreamedUpload } from "./streamed-upload.ts";
 import { BackupTargets, type BackupTargetType, type OpenTarget, openChoice } from "./targets.ts";
@@ -57,7 +57,7 @@ import { BackupTargets, type BackupTargetType, type OpenTarget, openChoice } fro
 const BeginArgs = obj({ session: SessionId, after: int(), to: int(), archive: opt(bool()), copy: opt(CopyId) });
 
 /** The uploads of every session's slots, by session: `SessionBackup`'s methods with the session filled in. */
-export const Uploads = local("backup.uploads", {
+export const Uploads = backupPlugin.local("uploads", {
 	version: 1,
 	params: {},
 	members: {
@@ -227,11 +227,12 @@ export function serveUploads(host: FacetHost<P4Principal>): void {
 }
 
 /**
- * The owner's target `choice`, open with the target types `types`; refused with why (`NO_TARGET`, `UNREACHABLE`,
- * `INVALID_TARGET`) when there is none or it does not open now. Opened again at every upload.
+ * The owner's target `choice` (the chosen one, or one the owner names: a restore's), open with the target types
+ * `types`; refused with why (`NO_TARGET`, `UNREACHABLE`, `INVALID_TARGET`) when there is none or it does not open now.
+ * Opened again at every upload.
  */
 export async function openOwnersTarget(
-	choice: ChosenTarget | null,
+	choice: TargetChoice | null,
 	types: ReadonlyMap<string, TableItem<BackupTargetType>>,
 	context: Context,
 ): Promise<OpenTarget> {

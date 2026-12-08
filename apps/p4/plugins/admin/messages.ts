@@ -1,10 +1,10 @@
 // Super Admin's texts (decision 65): the app's title, the tree's groups and rows, the actions and their confirms, the
 // tabs and the Plugins tab.
 
-import { defineMessages } from "@earendil-works/p4/v1";
+import { adminPlugin } from "./plugin.ts";
 
 /** Super Admin's messages, by key. */
-export const messages = defineMessages("admin", {
+export const messages = adminPlugin.messages({
 	en: {
 		superAdmin: "Super Admin",
 		tree: "Tree",
@@ -15,9 +15,6 @@ export const messages = defineMessages("admin", {
 		expand: (name: string) => `Expand ${name}`,
 		collapse: (name: string) => `Collapse ${name}`,
 		actions: (name: string) => `Actions for ${name}`,
-		bareRow: "no access",
-		sealed: "Held by Pi itself; nobody opens it",
-		sealedMark: "held by Pi",
 		hiddenMark: "hidden",
 		owner: "Owner",
 		fixed: "Part of its workspace",
@@ -31,14 +28,12 @@ export const messages = defineMessages("admin", {
 		openTab: (name: string) => `Open ${name}`,
 		openIn: (app: string) => `Open in ${app}`,
 		newThing: "New…",
-		addExisting: "Add existing…",
 		rename: "Rename…",
-		remove: "Remove from here",
 		delete: "Delete…",
 		archive: "Archive",
 		moveTo: "Move to…",
 		restore: "Restore",
-		whoMay: "Who may",
+		share: "Share…",
 		invite: "Invite…",
 		makeGroup: "Make group…",
 		name: "Name",
@@ -50,8 +45,6 @@ export const messages = defineMessages("admin", {
 			`Delete “${name}”? It goes with everything in it: the workspaces and sessions below, and every thing ` +
 			"linked only there, including ones you can't see. Things also linked elsewhere stay there. This can't be undone.",
 		confirmDeleteThing: (name: string) => `Delete “${name}”? This was its last place: it goes for everyone.`,
-		confirmRemoveThing: (name: string) => `Remove “${name}” from here? It stays where else it is linked.`,
-		removed: (name: string) => `“${name}” was removed from here.`,
 		deleted: (name: string) => `“${name}” was deleted.`,
 		view: "View",
 		settings: "Settings",

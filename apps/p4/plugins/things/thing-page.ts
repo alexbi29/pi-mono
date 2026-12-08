@@ -2,18 +2,18 @@
 // `workspacePage` workspaces of a workspace kind (target §8), `pluginTitle` how to head a plugin's kinds in the add
 // dialog, and `useThing`/`useWorkspace` hold one thing or workspace by id. A kind's views and its Settings part get the
 // live reference as the person (`ThingViewProps`): `thingPage` holds it and draws loading and denied itself, so a view
-// always has a held reference. Every call of a facet's setup goes into the facet's one contribution to `things.pages`
-// (the collector, target §19); the first by plugin name wins a kind, a second is reported. Tokens, data and hooks: the
-// base bundle carries this file through `/v1/web`.
+// always has a held reference. Every call of a facet's setup goes into the facet's one contribution to
+// `p4.things.pages` (the collector, target §19); the first by plugin name wins a kind, a second is
+// reported. Tokens, data and hooks: the base bundle carries this file through `/v1/web`.
 
 import {
 	type Contract,
-	defineRegistry,
 	type FacetSelf,
 	type KindName,
 	type MessageData,
 	type ParamsOf,
 	PI_WORKSPACE,
+	type PluginName,
 	type Reference,
 	type RefState,
 	type TableItem,
@@ -36,7 +36,8 @@ import { collect } from "./collect.ts";
 import type { MakeProps } from "./hooks.ts";
 import type { InterfaceIdentity, ThingInterface } from "./interface.ts";
 import type { InterfaceRef } from "./interface-ref.ts";
-import type { AnyKind, IdOf, KindInfo } from "./kind.ts";
+import type { AnyKind, IdOf, InputOf, KindInfo } from "./kind.ts";
+import { thingsPlugin } from "./plugin.ts";
 import { useErrorText } from "./texts.ts";
 import { useThingAs } from "./thing-as-page.ts";
 import { type HostedEntry, hostedEntry, type ViewOf, type WorkspaceEntry, type WorkspaceViewProps } from "./views.ts";
@@ -64,7 +65,7 @@ export type ThingSettingsProps<K extends AnyKind = AnyKind> = ThingViewProps<K> 
  * One way to look at things of a kind: its id, its title under "Open with", where it sits, its component, and the
  * shape of its piece of the address (none: no segments).
  */
-export type ThingView<K extends AnyKind = AnyKind, R = undefined, Id extends string = string> = {
+export type ThingView<K extends AnyKind = AnyKind, R = undefined, Id extends ViewId = ViewId> = {
 	readonly view: Id;
 	readonly title: MessageData;
 	/** `main`: beside the navigation; `page`: the whole page (it may draw its own navigation). */
@@ -87,7 +88,7 @@ type ThingViews<K extends AnyKind, Rs extends readonly unknown[]> = {
 } & { readonly length: ViewIdsOf<K>["length"] };
 
 /** The id `W` declares at place `I`. */
-type IdAt<W extends readonly string[], I> = I extends keyof W ? W[I] & string : never;
+type IdAt<W extends readonly ViewId[], I> = I extends keyof W ? W[I] & ViewId : never;
 
 /**
  * What `thingPage` takes: the kind's title and icon, its views (exactly the ids the kind declares, in its order: the
@@ -102,10 +103,7 @@ export type ThingPageParts<K extends AnyKind, Rs extends readonly unknown[] = re
 };
 
 /** A kind's view ids as its declaration typed them (any ids for a kind typed loosely, as `AnyKind`). */
-export type ViewIdsOf<K> = K extends { readonly "~views"?: infer W extends readonly string[] } ? W : readonly string[];
-
-/** The make input's type of kind `K`. */
-type InputOf<K> = K extends { readonly "~input"?: infer I } ? I : never;
+export type ViewIdsOf<K> = K extends { readonly "~views"?: infer W extends readonly ViewId[] } ? W : readonly ViewId[];
 
 /** Where a thing shows on the page, without its reference: what the page's views host renders. */
 export type ThingTarget = { readonly workspace: WorkspaceId; readonly thing: ThingId };
@@ -117,9 +115,10 @@ export type SettingsPartTarget = ThingTarget & { readonly readOnly: boolean };
 export type HostedThingProps = ThingTarget & { readonly route: ViewRoute<unknown> };
 
 /**
- * A kind's page entry as `things.pages` holds it: the kind's data with its version chain (what a holder through an
- * interface selects a binding from), its contract and, where it gives a look, its title, icon, views and Settings
- * (holding the thing themselves) with what each view's hold follows (`follows`, by view id), and its make step.
+ * A kind's page entry as `p4.things.pages` holds it: the kind's data with its version chain (what a
+ * holder through an interface selects a binding from), its contract and, where it gives a look, its title, icon, views
+ * and Settings (holding the thing themselves) with what each view's hold follows (`follows`, by view id), and its make
+ * step.
  */
 export type ThingPage = {
 	readonly kind: KindName;
@@ -135,19 +134,18 @@ export type ThingPage = {
 };
 
 /** Every kind's page entry, by kind name (the first by plugin name wins a kind; a second is reported). */
-export const ThingPages = defineRegistry<readonly ThingPage[], ReadonlyMap<string, TableItem<ThingPage>>>(
-	"things.pages",
+export const ThingPages = thingsPlugin.registry<readonly ThingPage[], ReadonlyMap<string, TableItem<ThingPage>>>(
+	"pages",
 	{ version: 1 },
 );
 
-/** A plugin's title and icon: the add dialog's heading for its kinds. */
-export type PluginTitle = { readonly title: MessageData; readonly Icon: ComponentType };
+/** A plugin's title and icon, by its name as it declares it: the add dialog's heading for its kinds. */
+export type PluginTitle = { readonly plugin: PluginName; readonly title: MessageData; readonly Icon: ComponentType };
 
-/** The plugins' titles by plugin name; a plugin contributes its own once (`pluginTitle`). */
-export const PluginTitles = defineRegistry<PluginTitle, ReadonlyMap<string, TableItem<PluginTitle>>>(
-	"things.plugin-titles",
-	{ version: 1 },
-);
+/** The plugins' titles by plugin name (`pluginTitle`); of two for one name, the later contribution's. */
+export const PluginTitles = thingsPlugin.registry<PluginTitle, ReadonlyMap<PluginName, PluginTitle>>("plugin-titles", {
+	version: 1,
+});
 
 /**
  * Registers `Kind` on the page and, with `parts`, tells it how to name, show and make things of the kind (target §5);
@@ -208,7 +206,10 @@ function checkViews(
 	);
 }
 
-/** Gives the add dialog the heading of the calling plugin's kinds: its title and icon (once per facet). */
+/**
+ * Gives the add dialog the heading of plugin `title.plugin`'s kinds (`<plugin>Plugin.name`): its title and icon, also
+ * the source line of the rows that plugin writes (once per facet).
+ */
 export function pluginTitle(self: FacetSelf, title: PluginTitle): void {
 	self.contribute(PluginTitles, title);
 }
@@ -373,7 +374,7 @@ function paramsOf<K extends AnyKind>(workspace: WorkspaceId, thing: ThingId): Pa
  * One of a workspace kind's own views, of id `Id`: as an all-workspace view registers (`ViewOf`); or an all-workspace
  * view named by id as this kind's own (`{ view: "<plugin>.<view>" }`).
  */
-export type WorkspaceKindView<R = undefined, Id extends string = string> =
+export type WorkspaceKindView<R = undefined, Id extends ViewId = ViewId> =
 	| (ViewOf<WorkspaceViewProps<R>, R> & { readonly view: Id })
 	| { readonly view: Id; readonly View?: undefined };
 
@@ -409,7 +410,7 @@ export type OwnView =
 	| { readonly kind: "own"; readonly entry: WorkspaceEntry }
 	| { readonly kind: "named"; readonly view: ViewId };
 
-/** A workspace kind's page entry as `things.workspace-pages` holds it. */
+/** A workspace kind's page entry as `p4.things.workspace-pages` holds it. */
 export type WorkspacePage = {
 	readonly kind: KindName;
 	readonly title: MessageData;
@@ -420,10 +421,10 @@ export type WorkspacePage = {
 };
 
 /** Every workspace kind's page entry, by kind name (the first by plugin name wins a kind; a second is reported). */
-export const WorkspacePages = defineRegistry<readonly WorkspacePage[], ReadonlyMap<string, TableItem<WorkspacePage>>>(
-	"things.workspace-pages",
-	{ version: 1 },
-);
+export const WorkspacePages = thingsPlugin.registry<
+	readonly WorkspacePage[],
+	ReadonlyMap<string, TableItem<WorkspacePage>>
+>("workspace-pages", { version: 1 });
 
 /**
  * Tells the page how to name, make and show workspaces of workspace kind `Kind` (target §8), and how its fixed things'
@@ -452,8 +453,7 @@ export function workspacePage<W extends WorkspaceKind, const Rs extends readonly
 
 /** A workspace kind's view as its page entry keeps it. */
 function ownView(view: WorkspaceKindView<unknown>): OwnView {
-	// A named view's id is made here, as its workspace kind registers.
-	if (view.View === undefined) return { kind: "named", view: view.view as ViewId };
+	if (view.View === undefined) return { kind: "named", view: view.view };
 	return { kind: "own", entry: { ...hostedEntry(view), kinds: undefined } };
 }
 
@@ -467,10 +467,10 @@ export type InterfaceHeading = {
 };
 
 /** The interfaces' headings by interface name: each plugin's, by plugin name (`headingOf` picks the owner's). */
-export const InterfaceHeadings = defineRegistry<
+export const InterfaceHeadings = thingsPlugin.registry<
 	readonly InterfaceHeading[],
 	ReadonlyMap<string, readonly TableItem<InterfaceHeading>[]>
->("things.interface-headings", { version: 1 });
+>("interface-headings", { version: 1 });
 
 /**
  * Gives the add dialog the heading of `Interface`'s group: counted only from the plugin that owns the interface (the
@@ -512,7 +512,7 @@ export type InterfaceViewProps<I extends ThingInterface = ThingInterface, R = un
  * the shape of its piece (none: no segments).
  */
 export type InterfaceView<I extends ThingInterface = ThingInterface, R = undefined> = {
-	readonly view: string;
+	readonly view: ViewId;
 	readonly title: MessageData;
 	readonly area: "main" | "page";
 	readonly View: ComponentType<InterfaceViewProps<I, R>>;
@@ -525,8 +525,8 @@ type InterfaceViewList<I extends ThingInterface, Rs extends readonly unknown[]> 
 };
 
 /**
- * A plugin's interface-wide views as `things.interface-views` holds them: the interface version they were built for,
- * each view holding the thing as that interface (`useThingAs`) for its component.
+ * A plugin's interface-wide views as `p4.things.interface-views` holds them: the interface version they
+ * were built for, each view holding the thing as that interface (`useThingAs`) for its component.
  */
 export type InterfaceViewSet = {
 	readonly interface: InterfaceIdentity;
@@ -534,10 +534,10 @@ export type InterfaceViewSet = {
 };
 
 /** The interface-wide views by interface name: each plugin's, by plugin name, all offered. */
-export const InterfaceViews = defineRegistry<
+export const InterfaceViews = thingsPlugin.registry<
 	readonly InterfaceViewSet[],
 	ReadonlyMap<string, readonly TableItem<InterfaceViewSet>[]>
->("things.interface-views", { version: 1 });
+>("interface-views", { version: 1 });
 
 /**
  * Offers `views` for every thing implementing `Interface`, beside its kind's own views: from any plugin, one entry per

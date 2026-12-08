@@ -43,7 +43,7 @@ const PASSES = 10_000;
 
 const s = await sessionsServer(context, [LISTS], "none");
 const plain = (parent: WorkspaceId, name: string) =>
-	s.n.things.makeWorkspace({ kind: ids.kind("things.plain"), workspace: parent, name, input: {}, by: BY }, context);
+	s.n.things.makeWorkspace({ kind: ids.kind("p4.things.plain"), workspace: parent, name, input: {}, by: BY }, context);
 const team = await plain(s.n.pi, "Team");
 const persons: P4Principal[] = [];
 for (let i = 0; i < PERSONS; i++) persons.push(await s.n.person(`p${i}`, team));
@@ -89,14 +89,12 @@ await s.n.host.root(
 		const active = await ctx.get(SelectionList, {
 			screen: "a",
 			selection: ActiveSessions.name,
-			scope: team,
-			since: ids.epochMs(0),
+			workspace: team,
 		});
 		const here = await ctx.get(SelectionList, {
 			screen: "b",
 			selection: ProjectSessions.name,
-			scope: project,
-			since: ids.epochMs(0),
+			workspace: project,
 		});
 		const levelRef = await ctx.get(Workspace, { workspace: project });
 		for (const list of [active.list, here.list]) (await list.watch(ctx)).start(async () => {});

@@ -8,15 +8,12 @@ import {
 	and,
 	bool,
 	type Ctx,
-	defineDocument,
-	defineTable,
 	EpochMs,
 	eq,
 	type FacetHost,
 	invalid,
 	type JsonValue,
 	json,
-	local,
 	method,
 	NO_TIME,
 	ne,
@@ -32,7 +29,7 @@ import {
 	union,
 	unknown,
 } from "@earendil-works/p4/v1";
-import { SessionIndex, Things } from "@earendil-works/p4/v1/server";
+import { Things } from "@earendil-works/p4/v1/server";
 import {
 	BackupState,
 	BackupStatus,
@@ -44,13 +41,14 @@ import {
 	TargetChoice,
 } from "./contract.ts";
 import { messages } from "./messages.ts";
+import { backupPlugin } from "./plugin.ts";
 import { BackupTargets, type BackupTargetType, openChoice } from "./targets.ts";
 
 /**
  * The backup's store, once per server: whether the Pi is backed up, where backups go, and each session's backup
  * state.
  */
-export const BackupStore = local("backup.store", {
+export const BackupStore = backupPlugin.local("store", {
 	version: 1,
 	params: {},
 	members: {
@@ -86,7 +84,7 @@ export const BackupStore = local("backup.store", {
 });
 
 /** Whether the Pi is backed up: off until the owner turns it on. */
-const Settings = defineDocument("backup.settings", {
+const Settings = backupPlugin.document("settings", {
 	schema: obj({ enabled: bool() }),
 	version: 1,
 	initial: () => ({ enabled: false }),
@@ -102,7 +100,7 @@ const Settings = defineDocument("backup.settings", {
  * made when the owner chooses a target of another type, kept while they edit its settings: sessions keep their upload
  * bookmark per target id.
  */
-const Targets = defineTable("backup.target", {
+const Targets = backupPlugin.table("target", {
 	version: 1,
 	columns: { slot: str(), target: BackupTargetId, type: str(), settings: json(unknown(), { version: 1 }) },
 	key: ["slot"],
@@ -117,7 +115,7 @@ const PI = { slot: "pi" };
  * kind as text, `none` without one, because the owner's list reads it through the index `by_state`, and a `json(...)`
  * column has no index.
  */
-const Sessions = defineTable("backup.sessions", {
+const Sessions = backupPlugin.table("sessions", {
 	version: 1,
 	columns: { session: SessionId, kind: str(), state: opt(json(BackupState, { version: 1 })), changedAt: EpochMs },
 	key: ["session"],
@@ -129,7 +127,7 @@ const Sessions = defineTable("backup.sessions", {
  * Why not count the rows: a count reads every row in the state each time a row changes state, so an outage that turns
  * every session to `retrying` and back would read the whole table once per session.
  */
-const StateCounts = defineDocument("backup.counts", {
+const StateCounts = backupPlugin.document("counts", {
 	schema: Counts,
 	version: 1,
 	initial: () => ({ synced: 0, retrying: 0, paused: 0, stopped: 0 }),
@@ -153,6 +151,12 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 		const rows = self.table(Sessions);
 		const counts = self.document(StateCounts);
 		const things = self.get(Things, {});
+		/**
+		 * Whether a workspace of session `session`'s id exists, live or archived (a report comes from that session's own
+		 * worker, so its kind needs no check).
+		 */
+		const exists = async (session: SessionId, ctx: Ctx<P4Principal>) =>
+			(await things.archivedOf({ workspaces: [session] }, ctx)).length > 0;
 		/** Forgets session `session`: its row and its count. */
 		const forget = (session: SessionId, ctx: Ctx<P4Principal>) =>
 			self.tx(async (tx) => {
@@ -242,12 +246,14 @@ export function serveStore(host: FacetHost<P4Principal>): void {
 					}, ctx);
 				// A late report of a deleted session would make its row again: a session's first report checks it exists.
 				if (!(await store(false))) {
-					await mustExist(session, ctx);
+					if (!(await exists(session, ctx))) {
+						throw invalid("args", `backup: no session ${session}`, { message: messages.message("noSession") });
+					}
 					await store(true);
-					// The session removed meanwhile (its agent thing's row goes after its workspace, and its `workspaceGone`
-					// may have run between the check and the write): the row made is taken back. Read after the write: the
-					// removal's commit comes before its hook.
-					if ((await things.archivedOf({ workspaces: [session] }, ctx)).length === 0) await forget(session, ctx);
+					// The session removed meanwhile (its removal and its `workspaceGone` may have run between the check and
+					// the write): the row made is taken back. Read after the write: the removal's commit comes before its
+					// hook.
+					if (!(await exists(session, ctx))) await forget(session, ctx);
 				}
 				return null;
 			},
@@ -276,16 +282,6 @@ async function checkTarget(
 		throw invalid("args", `backup: target ${choice.type} did not open (${opened.kind})`, { message: opened.message });
 	}
 	await opened.target.close(ctx);
-}
-
-/** Refuses session `session` when the sessions plugin has none of that id. */
-async function mustExist(session: SessionId, ctx: Ctx<P4Principal>): Promise<void> {
-	// Held for this call only: the sessions plugin may be left out (a Pi without sessions has no reports to check).
-	const sessions = await ctx.get(SessionIndex, {});
-	const found = await sessions.sessions.one.page({ session }, 1, ctx);
-	if (found.items.length === 0) {
-		throw invalid("args", `backup: no session ${session}`, { message: messages.message("noSession") });
-	}
 }
 
 /** Whether `a` and `b` are the same state: the same kind, reason and error. */
