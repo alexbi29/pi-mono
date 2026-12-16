@@ -9,9 +9,8 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, withTicks } from "@earendil-works/p4/v1";
-import { ids } from "@earendil-works/p4/v1/testing";
+import { ids, refused } from "@earendil-works/p4/v1/testing";
 import { eventually } from "../../../test/until.ts";
-import { refused } from "../../things/test/kind-server.ts";
 import { CodingToolsStore } from "../server.ts";
 import { seeded, stored, switchOff, type ToolsWorld, toolsWorld } from "./tools-world.ts";
 
@@ -78,7 +77,7 @@ describe("the coding tools on the server", () => {
 		const db = new DatabaseSync(n.world.path, { readOnly: true });
 		try {
 			const row = db
-				.prepare('select disabled from "p4.tools.coding-store:p4.tools.coding" where codingTools = ?')
+				.prepare('select disabled from "pi.tools.coding-store:pi.tools.coding" where codingTools = ?')
 				.get(tools);
 			// A JSON column, stored as its text.
 			assert.deepEqual(JSON.parse(String(row?.disabled)), ["write", "bash"], "the row as written");
@@ -92,7 +91,7 @@ describe("the coding tools on the server", () => {
 		const db = new DatabaseSync(n.world.path);
 		try {
 			// A tool a later Durable dropped, and names out of order: what only a row written before can hold.
-			db.prepare('update "p4.tools.coding-store:p4.tools.coding" set disabled = ? where codingTools = ?').run(
+			db.prepare('update "pi.tools.coding-store:pi.tools.coding" set disabled = ? where codingTools = ?').run(
 				JSON.stringify(["legacy", "bash", "write", "bash"]),
 				tools,
 			);
@@ -124,7 +123,7 @@ describe("the coding tools on the server", () => {
 		await n.things.remove({ workspace: s1, thing: own }, context);
 		// The `deleted` hook runs after the removal's commit, in the things store's retire job.
 		await eventually(
-			() => n.world.runs("p4.things.retire"),
+			() => n.world.runs("pi.things.retire"),
 			(runs) => runs === 0,
 		);
 		assert.equal(await stored(n, own), undefined, "the switches gone with the thing");

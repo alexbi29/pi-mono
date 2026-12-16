@@ -49,3 +49,6 @@ packages/agent/docs/extensions/pi-server-artifact/index.md
 update.sh
 fork-update.sh
 .pi/monitors.jsonl
+
+# The p4 test runner's recorded timings: each checkout's own (apps/p4/scripts/test.ts --record).
+apps/p4/test/timings.json

@@ -1,40 +1,48 @@
 // The mutation check (testing.md rule 12; `test/mutate.ts`) for the coding app's rules: the project's fixed Defaults
-// from its make input and the nearest defaults, the machine rule at its make, the main area by focus (a thing with no
-// view its Settings face), the rail kept while the page loads, an archived focus shown in the app, an open dropped at
-// its entry's first departure, an app kept only at the address it drew, the drawer closed on widening, the registry's
-// slot rule and header order, the read mark written by the frame with the rise refusal taken as done, the frame's
-// Quote into its composer and neither a Quote nor a composer without Send, code mode's card with its result, the side
-// pane (a phone's moves inside the sheet replace, a pasted link's pane opens as the sheet, widening keeps the pane, a
-// gone entry's tab gives way at its kept piece, the last one going closes the pane, a part contributed twice kept once,
-// `~side` written once the sheet opened and nothing left waiting by a refused one, an open clearing `~side` under the
-// sheet, a denied session releasing the sheet, `~side` with no session focused falling back, the drawer named and the
-// panel tied to its tab, a drag of one pointer storing once), a picked machine kept when its row goes, the project's
-// make form; and ERNDL-1503 step 4b's ("4b ..."): the rail's model
-// (levels, things, switches, links under Opens with, the menu table, + New and ⚙), the registries' composition, the
-// settings sheet's model (levels, claims, override sections, an unknown section), one-per-place state, the route's
-// section id, the starter pass, the rail's root at home, the sheet's route moves, the rail's holds and its rows' cost.
-// Run by hand (through `heavy.sh test`; the page rules with `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`), not by `npm
-// test`:   node --conditions=source --disable-warning=ExperimentalWarning plugins/coding/test/mutations.ts
+// from its make input and the nearest defaults (its one thing), the machine rule at its make, the main area by focus (a
+// thing with no view its Settings face), the rail kept while the page loads, an archived focus shown in the app, an
+// open dropped at its entry's first departure, an app kept only at the address it drew, the drawer closed on widening,
+// the registry's slot rule and header order, the read mark written by the frame with the rise refusal taken as done,
+// the frame's Quote into its composer and neither a Quote nor a composer without Send, code mode's card with its
+// result, a part contributed twice kept once, the session's area (ERNDL-1314: the placement rule, a drag's last group,
+// the agent's open moving no history, a phone's Back to Chat, a session met archived dropping its stored area, a
+// one-view pane's one tab, the transcript alone under its one tab), a picked machine kept when its row goes, the
+// project's make form; and ERNDL-1503 step 4b's ("4b ..."): the rail's model (levels, things, switches, links under
+// Opens with, the menu table, + New and ⚙), the registries' composition, the settings sheet's model (levels, claims,
+// override sections, an unknown section), the route's section id, the starter pass, the rail's
+// root at home, the sheet's route moves, the rail's holds and its rows' cost; ERNDL-1438's: a folder picked fills
+// the project's field, This device left out of its input and listed once; and ERNDL-1659's: a view placed grouped
+// with its own tabs, the pending tab's place taken by the next pending view, a side entry only `open` opens not in the
+// "+" menu; and the "+" menu's: a pick placed from its group, an entry with one tab offered only while it isn't open. A
+// rail dialog keeping its row's levels held has no rule: an unused reference lingers 30 s (`HELD_LINGER_MS`), so a
+// dialog's call made in that time can't tell held from lingering on either tier without a sleep (ERNDL-1768). Run
+// by hand (the
+// page rules with `P4_BROWSER_TESTS=1` and `CHROMIUM_BIN`), not by `npm test`:
+//   node --conditions=source --disable-warning=ExperimentalWarning plugins/coding/test/mutations.ts
 
 import { type Mutation, mutate } from "../../../test/mutate.ts";
 
 const C = "plugins/coding";
 const PROJECT = [`${C}/test/project.test.ts`];
 const APP = [`${C}/test/coding-app.test.ts`];
+const APP_STAND_INS = [`${C}/test/coding-app.stand-ins.test.tsx`];
 const FRAME = [`${C}/test/session-frame.test.ts`];
-const SIDE_PANE = [`${C}/test/side-pane.test.ts`];
-const SIDE_SHEET = [`${C}/test/side-sheet.test.ts`];
+const FRAME_STAND_INS = [`${C}/test/session-frame.stand-ins.test.tsx`];
+const AREA_GRID = [`${C}/test/area-grid.test.ts`];
+const AREA = [`${C}/test/session-area.test.ts`];
+const STRIP = [`${C}/test/session-strip.test.ts`];
+const STRIP_STAND_INS = [`${C}/test/session-strip.stand-ins.test.tsx`];
 const MODEL = [`${C}/test/rail-model.test.ts`];
-const SETTINGS_MODEL = [`${C}/test/settings-model.test.ts`];
-const SECTION_VIEW = [`${C}/test/settings-section-view.test.ts`];
+/** Where a group's band begins to draw (`TabBar`'s return). */
+const BAND = '\tconst insert = <span className={styles.insert} data-pane-insert="" />;';
 
 /** The mutations, one per rule. */
 const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "a picked machine whose row went stays picked, never This device",
 		file: `${C}/project-make.tsx`,
-		find: "...(picked === undefined ? {} : { machine: picked.machine }),",
-		replace: "...(picked === undefined || gone ? {} : { machine: picked.machine }),",
+		find: "\t\t\t\t\t\t\t\tmachine: location.machine,\n",
+		replace: "\t\t\t\t\t\t\t\tmachine: undefined,\n",
 		tests: [`${C}/test/project-make.test.ts`],
 		fails: "a gone machine's project was made on This device",
 	},
@@ -46,9 +54,19 @@ const MUTATIONS: readonly Mutation[] = [
 		tests: PROJECT,
 	},
 	{
+		rule: "a new project comes with its Session defaults alone",
+		file: `${C}/project.ts`,
+		find: "input: { defaults }, fixed: true }],",
+		replace:
+			"input: { defaults }, fixed: true }, " +
+			'{ kind: (await import("@earendil-works/p4/v1")).InstructionsKind, name: "Rules", input: {}, fixed: false }],',
+		tests: PROJECT,
+		fails: "a new project comes with its Session defaults alone",
+	},
+	{
 		rule: "the project's Defaults start in its folder",
 		file: `${C}/project.ts`,
-		find: "location: { machine, folder: input.folder },",
+		find: "location: await placedLocation(parent, { machine, folder: input.folder }, ctx),",
 		replace: 'location: { machine, folder: "/" },',
 		tests: PROJECT,
 	},
@@ -76,45 +94,44 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "a session focus draws the session frame",
 		file: `${C}/coding-app.tsx`,
-		find: 'if (focus.kind === "workspace" && sessionFocus)',
-		replace: "if (false)",
-		tests: APP,
+		find: "if (session !== undefined) return <RoutedSessionFrame",
+		replace: "if (false) return <RoutedSessionFrame",
+		tests: APP_STAND_INS,
 	},
 	{
 		rule: "a project focus draws the project kind's own view",
 		file: `${C}/web.tsx`,
-		find: 'views: [{ view: ProjectView, title: messages.message("projectView"), View: ProjectScreen }],',
+		find: 'views: [{ id: ProjectView, title: messages.message("projectView"), component: ProjectScreen }],',
 		replace: "views: [],",
 		tests: [`${C}/test/project-view.test.ts`],
 	},
 	{
 		rule: "the rail stays drawn while the next address loads",
-		file: "plugins/things/page-view.tsx",
-		find: "return still ? <App page={kept.current!} /> : null;",
-		replace: "return null;",
+		file: "src/things/page-view.ts",
+		find: 'page.kind === "loading" ||',
+		replace: "",
 		tests: [`${C}/test/rail-data.test.ts`],
 	},
 	{
-		rule: "an archived focus stays in the app, which shows it Not available",
-		file: "plugins/things/page-view.tsx",
-		find: "return inApp && still ? <App page={kept.current!} /> : <NotAvailable />;",
-		replace: "return <NotAvailable />;",
-		tests: APP,
+		rule: "a target gone while shown goes up to the nearest place left, past every place gone with it",
+		file: "src/things/page-view.ts",
+		find: "setWalk({ route, at: at - 1 });",
+		replace: "setWalk({ route, at: 0 });",
+		tests: [`${C}/test/back-stack.test.ts`],
+		fails: "a place whose ancestor is archived while shown goes up past every place gone with it",
 	},
 	{
-		rule: "an open is dropped at the first departure from the entry it was asked from",
-		file: "plugins/things/view-host.ts",
-		find: `window.navigation.addEventListener("currententrychange", left, { signal: stop.signal });`,
-		replace: "",
-		tests: ["plugins/things/test/view-host.test.ts", `${C}/test/rail-sections.test.ts`],
+		rule: "a start sent before the place's Defaults have loaded waits for them, never refused",
+		file: `${C}/start-composer.tsx`,
+		find: 'nearest.kind === "loading" || offered.kind === "loading" || kept.kind === "loading")',
+		replace: 'offered.kind === "loading" || kept.kind === "loading")',
+		tests: [`${C}/test/start-composer.stand-ins.test.tsx`],
+		fails: "the send took the message",
 	},
-	{
-		rule: "an app is kept for its target only at the address it drew",
-		file: "plugins/things/page-view.tsx",
-		find: `if (route.face.kind !== "app" || route.face.app !== page.app.app) return false;`,
-		replace: "",
-		tests: ["plugins/things/test/page-view.test.ts"],
-	},
+	// No rule for an app kept only at the address it drew (`page-view.ts`'s `drawsAt`): a target gone while shown takes
+	// the page up at once, so another app at that address is never seen kept (an archived focus goes up: the rule above).
+	// No rule for an open dropped at the first departure from its entry (ERNDL-1744): an open never waits for its
+	// target's path any more, it moves to the full or the arrival address at once.
 	{
 		rule: "widening the viewport closes the drawer",
 		file: `${C}/app-frame.tsx`,
@@ -125,29 +142,30 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "code mode's card shows the script's result",
 		file: "plugins/transcript/script-detail.tsx",
-		find: "<CallResult call={call} />",
-		replace: "",
-		tests: ["plugins/transcript/test/codemode-card.test.ts"],
+		find: '{output === null ? null : <CodeSection label={t("output")} code={output} />}',
+		replace: "null",
+		tests: [`${C}/test/script-detail.test.tsx`],
+		fails: "the script's output shows below its source",
 	},
 	{
 		rule: "header items in plugin order",
 		file: `${C}/session-parts.ts`,
 		find: "header.push(entry);",
 		replace: "header.unshift(entry);",
-		tests: [`${C}/test/session-parts.test.ts`, ...FRAME],
+		tests: [`${C}/test/session-parts.test.ts`, ...FRAME_STAND_INS],
 	},
 	{
 		rule: "the frame quotes an answer into its composer",
 		file: `${C}/session-frame.tsx`,
 		find: "(quoted: Quote) => composer.current?.quote(quoted)",
 		replace: "() => undefined",
-		tests: FRAME,
+		tests: FRAME_STAND_INS,
 	},
 	{
 		rule: "no composer of any kind for a reader who may not write",
 		file: `${C}/session-frame.tsx`,
-		find: "{writes ? (",
-		replace: "{true ? (",
+		find: "{writes && shown !== undefined ? (",
+		replace: "{true && shown !== undefined ? (",
 		tests: FRAME,
 	},
 	{
@@ -160,7 +178,7 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "the frame writes the read mark from what the transcript showed",
 		file: `${C}/session-frame.tsx`,
-		find: "onShown={onShown}",
+		find: "onShown={subagent ? undefined : onShown}",
 		replace: "onShown={undefined}",
 		tests: FRAME,
 	},
@@ -176,63 +194,72 @@ const MUTATIONS: readonly Mutation[] = [
 		file: "plugins/transcript/script-detail.tsx",
 		find: '(nested) => nested.status === "error"',
 		replace: "() => false",
-		tests: ["plugins/transcript/test/codemode-card.test.ts"],
+		tests: [`${C}/test/script-detail.test.tsx`],
+		fails: "the calls' count names the failed one",
 	},
 	{
 		rule: "a focused thing with no view shows its Settings face in the app",
 		file: `${C}/coding-app.tsx`,
-		find: "<Settings target={target} />",
+		find: "<Settings manage={codingManage(target)} target={target} />",
 		replace: "null",
-		tests: APP,
+		tests: APP_STAND_INS,
 	},
 	{
-		rule: "a hosted thing's gear opens its own Settings face",
-		file: `${C}/settings-gear.tsx`,
-		find: 'host.openTarget(target, { kind: "settings" })',
-		replace: 'host.openTarget({ kind: "workspace", workspace: target.workspace }, { kind: "settings" })',
-		tests: APP,
+		rule: "the coding app's Settings face draws its own head with its way up",
+		file: `${C}/coding-app.tsx`,
+		find: "<Settings manage={codingManage(target)} target={target} />",
+		replace: '<Settings manage={codingManage(target)} target={target} titled="host" />',
+		tests: APP_STAND_INS,
+		fails: "the face's own head names the session",
 	},
 	{
 		rule: "a from-above Settings part offers no Save",
 		file: "plugins/sessions/defaults-form.tsx",
-		find: 'readOnly ? undefined : withTicks(ref, "edit")',
-		replace: 'withTicks(ref, "edit")',
+		find: "const edit = readOnly ? undefined : held.can.edit;",
+		replace: "const edit = held.can.edit;",
 		tests: APP,
 	},
 	{
-		rule: "a form turned read-only drops the unsaved edits",
-		file: "plugins/sessions/defaults-form.tsx",
-		find: 'key={edit === undefined ? "read" : "edit"}',
-		replace: 'key="form"',
-		tests: SECTION_VIEW,
-	},
-	{
 		rule: "a provider offering no model counts as no models",
-		file: "plugins/providers/model-picker.tsx",
-		find: "const offered = models.some((row) => row.models.length !== 0);",
-		replace: "const offered = models.length !== 0;",
-		tests: SECTION_VIEW,
+		file: "plugins/providers/model-offer.ts",
+		find: 'if (choice === null) return models.some((row) => row.models.length !== 0) ? "offered" : "none";',
+		replace: 'if (choice === null) return models.length !== 0 ? "offered" : "none";',
+		tests: [
+			"plugins/providers/test/model-offer.test.ts",
+			"plugins/providers/test/model-picker.test.ts",
+			"plugins/transcript/test/composer.test.ts",
+		],
 	},
 	{
 		rule: "a choice with no models left still shows",
 		file: "plugins/providers/model-picker.tsx",
-		find: "if (!offered && value === null)",
-		replace: "if (!offered)",
-		tests: SECTION_VIEW,
+		find: 'if (modelOffer(models, value) === "none" && onChange === undefined) {',
+		replace: 'if (modelOffer(models, null) === "none" && onChange === undefined) {',
+		tests: ["plugins/providers/test/model-picker.test.ts"],
 	},
 	{
-		rule: "the picker's sheet goes with the chip once nothing is left to pick",
-		file: "plugins/providers/model-picker.tsx",
-		find: "if (onChange === undefined || !offered) {",
-		replace: "if (onChange === undefined) {",
-		tests: SECTION_VIEW,
-	},
-	{
-		rule: "the phone start shows Coding's gear above the rail",
+		rule: "the phone's title bar leads with the ☰ opening the rail (the start screen's only control above the composer)",
 		file: `${C}/app-frame.tsx`,
-		find: "{startActions}",
-		replace: "{null}",
-		tests: APP,
+		find: 'data-coding-rail-open=""',
+		replace: 'data-coding-rail-gone=""',
+		tests: APP_STAND_INS,
+		fails: "☰ leads the phone's bar",
+	},
+	{
+		rule: "the phone's title bar: ☰ is a touch target",
+		file: `${C}/coding.module.css`,
+		find: "@media (width < 48rem) {\n\t.railOpen {",
+		replace: "@media (width < 48rem) {\n\t.nothing {",
+		tests: [`${C}/test/app-frame.test.ts`],
+		fails: "touch targets in the phone's bar",
+	},
+	{
+		rule: "the phone's drawer starts its content below an app window's controls",
+		file: `${C}/coding.module.css`,
+		find: "\t\tvar(--safe-area-inset-top, 0px),\n\t\tcalc(var(--titlebar-area-y, 0px) + var(--titlebar-area-height, 0px))\n\t);\n\tinline-size: min(20rem",
+		replace: "\t\t0px\n\t);\n\tinline-size: min(20rem",
+		tests: [`${C}/test/app-frame.test.ts`],
+		fails: "the drawer's head below the window's controls",
 	},
 	{
 		rule: "ERNDL-1186 the coding app fills the page's main area",
@@ -252,8 +279,8 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "the project's make form holds Make until the nearest readable defaults are known",
 		file: `${C}/project-make.tsx`,
-		find: 'const ready = folder.startsWith("/") && known && !blocked;',
-		replace: 'const ready = folder.startsWith("/") && !blocked;',
+		find: '\t\t\tnearest.kind === "loading"\n\t\t\t\t? { kind: "waiting" }',
+		replace: '\t\t\tfalse\n\t\t\t\t? { kind: "waiting" }',
 		tests: [`${C}/test/project-make.test.ts`],
 	},
 	{
@@ -273,127 +300,157 @@ const MUTATIONS: readonly Mutation[] = [
 		fails: "each part once",
 	},
 	{
-		rule: "on a phone an entry's go replaces the sheet's entry, keeping the sheet",
-		file: `${C}/side-moves.ts`,
-		find: 'if (how === "push" && !narrow) route.go(sideOf(shown.part), piece);',
-		replace: 'if (how === "push") route.go(sideOf(shown.part), piece);',
-		tests: SIDE_SHEET,
-		fails: `document.querySelector("[data-side-page='start-next']") !== null`,
+		rule: "a view placed grouped joins its entry's other tabs",
+		file: `${C}/area-grid.ts`,
+		find: "return groups.find((group) => group.tabs.some((tab) => sameEntry(grid.views[tab], view)));",
+		replace: "return undefined;",
+		tests: AREA_GRID,
+		fails: "the files together",
 	},
 	{
-		rule: "a pasted link's pane opens on a phone as the sheet",
-		file: `${C}/side-moves.ts`,
-		find: "openSheet(value.part, inner);",
+		rule: "the next pending view takes the pending tab's place",
+		file: `${C}/area-grid.ts`,
+		find: 'if (options.tab === "pending" && into !== undefined) {',
+		replace: "if (false) {",
+		tests: AREA_GRID,
+		fails: "the replaced view is no view of the area",
+	},
+	{
+		rule: "ERNDL-1659: a side entry only `open` opens is not in the + menu",
+		file: `${C}/session-parts.ts`,
+		find: 'if (entry.opens === "menu") menu.push(entry);',
+		replace: "menu.push(entry);",
+		tests: [`${C}/test/session-parts.test.ts`],
+		fails: "only an entry the menu opens is in it",
+	},
+	{
+		rule: "a view picked from a group's + menu is placed from that group",
+		file: `${C}/area-grid.ts`,
+		find: "if (picked !== undefined) return openPicked({ ...grid, views, unseen }, pane, picked, options);",
 		replace: "",
-		tests: SIDE_SHEET,
-		fails: `document.querySelector("[data-coding-side-sheet] [data-side-page='p2']") !== null`,
+		tests: AREA_GRID,
+		fails: "the picked group split",
 	},
 	{
-		rule: "widening keeps the side pane open",
-		file: `${C}/side-moves.ts`,
-		find: 'sheet.close();\n\t\tif (value.kind === "side") route.replace(value, inner);',
-		replace: "sheet.close();",
-		tests: SIDE_SHEET,
-		fails: `~side/p4-test-coding-side.notes/start-next?app=p4.coding.app"`,
+		rule: "the + menu offers an entry with one tab only while it isn't open",
+		file: `${C}/add-view.tsx`,
+		find: 'return menu.filter((entry) => entry.tabs === "each" || !open.has(entry.part));',
+		replace: "return menu;",
+		tests: STRIP_STAND_INS,
+		fails: "an entry with one tab is offered only while it isn't open",
 	},
 	{
-		rule: "the tab of an entry whose plugin went gives way to the first remaining one",
-		file: `${C}/side-moves.ts`,
-		find: "const next = kept.last === missing ? entries[0] : undefined;",
-		replace: "const next = kept.last === missing ? undefined : undefined;",
-		tests: SIDE_PANE,
-		fails: `document.querySelector("[data-side-page='start-next']") !== null`,
-	},
-	{
-		rule: "the remaining tab takes the gone one's place at its kept piece",
-		file: `${C}/side-moves.ts`,
-		find: "route.replace(sideOf(next.part), kept.pieces.get(next.part) ?? []);",
-		replace: "route.replace(sideOf(next.part), []);",
-		tests: SIDE_PANE,
-		fails: `document.querySelector("[data-side-page='start-next']") !== null`,
-	},
-	{
-		rule: "the last entry going closes the phone's sheet (it goes back)",
-		file: `${C}/side-moves.ts`,
-		find: "else if (sheet.isOpen(SHEET)) {",
-		replace: "else if (false) {",
-		tests: SIDE_PANE,
-		fails: "the last entry's close",
-	},
-	{
-		rule: "the phone's sheet's `~side` is written once that sheet has opened",
-		file: `${C}/side-moves.ts`,
-		find: "\t\tsheet.open(SHEET, { ended });",
-		replace: "\t\tsheet.open(SHEET, { ended });\n\t\troute.replace(sideOf(part), piece);",
-		tests: SIDE_SHEET,
-		fails: "the close, then the open",
-	},
-	{
-		rule: "an open whose sheet was refused leaves nothing waiting",
-		file: `${C}/side-moves.ts`,
-		find: "if (pending.current === asked) pending.current = undefined;",
+		rule: "ERNDL-1314: a view opens into the group that last took one",
+		file: `${C}/area-grid.ts`,
+		find: "groups.find((group) => group.paneGroup === grid.lastThing) ??",
 		replace: "",
-		tests: SIDE_SHEET,
-		fails: `document.querySelector("[data-coding-side-sheet] [data-side-entry='notes']") !== null`,
+		tests: AREA_GRID,
+		fails: "the next view where the last one landed",
 	},
 	{
-		rule: "an open on a phone clears `~side` from the entry under the sheet",
-		file: `${C}/side-moves.ts`,
-		find: 'if (route.value.kind === "side") route.replace(MAIN);',
+		rule: "ERNDL-1314: the first view splits off to the transcript's right, the transcript keeping 60 %",
+		file: `${C}/area-grid.ts`,
+		find: "return firstSplit(openPane(tree, pane, TRANSCRIPT));",
+		replace: "return openPane(tree, pane, TRANSCRIPT);",
+		tests: AREA_GRID,
+		fails: "the transcript keeps 60 %",
+	},
+	{
+		rule: "ERNDL-1314: an open without the focus leaves the focused group's shown tab",
+		file: `${C}/area-grid.ts`,
+		find: "options.focus || into.paneGroup !== options.focusedGroup",
+		replace: "true",
+		tests: AREA_GRID,
+		fails: "the shown tab stays",
+	},
+	{
+		rule: "ERNDL-1314: a view dragged into a group makes it the one that last took a view",
+		file: `${C}/area-grid.ts`,
+		find: "lastThing: moved ? into : grid.lastThing",
+		replace: "lastThing: grid.lastThing",
+		tests: AREA_GRID,
+		fails: "the drop's group took the last view",
+	},
+	{
+		rule: "ERNDL-1790: an edit applies to the whole stored area, a view the layout hides kept",
+		file: `${C}/area-grid.ts`,
+		find: "const tree = applyPaneEdit(grid.tree, edit);",
+		replace:
+			'const tree = applyPaneEdit(keepPanes(grid.tree, (pane) => pane === TRANSCRIPT || !pane.startsWith("side:")) ?? grid.tree, edit);',
+		tests: AREA_GRID,
+		fails: "terms kept",
+	},
+	{
+		rule: "ERNDL-1314: an open without the focus moves no history",
+		file: `${C}/area-moves.ts`,
+		find: "	if (!focus) return;\n",
 		replace: "",
-		tests: SIDE_SHEET,
-		// One path for every open: a pasted link's (its case fails first) and a toggle's from an older desktop entry.
-		fails: "a pasted link's pane on a phone",
+		tests: AREA,
+		fails: "no history step",
 	},
 	{
-		rule: "a denied session's frame releases its side pane's sheet",
+		rule: "ERNDL-1734: a press inside a view focuses it in place",
+		file: `${C}/area-moves.ts`,
+		find: 'else moveTo(latest.current, view, "replace");',
+		replace: "else show(latest.current, view);",
+		tests: AREA,
+		fails: "a press that opens nothing: in place",
+	},
+	{
+		rule: "ERNDL-1734: a pending view's own piece moves go to the route, composing with its focus",
+		file: `${C}/area-moves.ts`,
+		find: "if (pane !== focused && pane !== pending?.pane) {",
+		replace: "if (pane !== focused) {",
+		tests: AREA,
+		fails: "the view's replace after the press",
+	},
+	{
+		rule: "ERNDL-1314: on a phone a move between two views replaces, so Back lands on Chat",
+		file: `${C}/area-moves.ts`,
+		find: "const between = narrow && focused !== TRANSCRIPT && view !== undefined;",
+		replace: "const between = false;",
+		tests: STRIP_STAND_INS,
+		fails: "a view to another: a replace",
+	},
+	{
+		rule: "ERNDL-1314: a session met archived drops its stored area",
 		file: `${C}/session-frame.tsx`,
-		find: 'if (held.kind === "denied") return <Empty data="not-available" text={t("notAvailable")} />;',
-		replace:
-			'if (held.kind === "denied") return (<><Empty data="not-available" text={t("notAvailable")} />{parts === undefined ? null : <div hidden><FrameBody held={held} parts={parts} route={route} session={session} sideWidth={sideWidth} /></div>}</>);',
-		tests: SIDE_SHEET,
-		fails: `document.querySelector("[data-coding-side-sheet]") === null`,
+		find: "if (denied) remove();",
+		replace: "if (false) remove();",
+		tests: [`${C}/test/session-area.stand-ins.test.tsx`],
+		fails: "the stored area dropped",
 	},
 	{
-		rule: "`~side` falls back where no session is focused",
-		file: `${C}/coding-app.tsx`,
-		find: "if (straySide) route.replace(MAIN);",
-		replace: "if (false) route.replace(MAIN);",
-		tests: SIDE_PANE,
-		// The page still at the address it was given, where the fallback's wait stopped.
-		fails: "/-/~side/example.pane, screenshot",
+		rule: "a phone's view chips keep a readable width, however many there are",
+		file: `${C}/coding.module.css`,
+		find: "\tflex: none;\n\tmin-inline-size: 5.5rem;",
+		replace: "\tflex: 1 1 0;\n\tmin-inline-size: 0;",
+		tests: STRIP,
+		fails: "chips keep their min width",
 	},
 	{
-		rule: "the phone's drawer is named by its shown entry, also with tabs",
-		file: `${C}/side-pane.tsx`,
-		find: "aria-label={text(props.shown.title)}\n\t\t\t\t\t\tclassName={styles.sideSheet}",
-		replace: "className={styles.sideSheet}",
-		tests: SIDE_SHEET,
-		fails: "the drawer's name",
+		rule: "the shown chip scrolls into view when it changes",
+		file: `${C}/session-strip.tsx`,
+		find: "for (const chip of row.children) resized.observe(chip);\n\t\treturn () => resized.disconnect();",
+		replace: "return () => resized.disconnect();",
+		tests: STRIP,
+		fails: "the shown chip is in view",
 	},
 	{
-		rule: "the shown entry is its tab's panel",
-		file: `${C}/side-pane.tsx`,
-		find: "<Tabs.Panel className={styles.sideBody} data-coding-side-panel={shown.part} value={shown.part}>\n\t\t\t\t{entry}\n\t\t\t</Tabs.Panel>",
-		replace: "<div className={styles.sideBody} data-coding-side-panel={shown.part}>\n\t\t\t\t{entry}\n\t\t\t</div>",
-		tests: SIDE_PANE,
-		fails: "the panel is the Notes tab's",
+		rule: "ERNDL-1314: a pane of one view shows its one tab",
+		file: "plugins/layout/tab-bar.tsx",
+		find: BAND,
+		replace: `\tif (shown.length === 1 && panes.get(shown[0]!)!.closable) return null;\n${BAND}`,
+		tests: AREA,
+		fails: "its one tab",
 	},
 	{
-		rule: "a drag follows one pointer and stores its width once",
-		file: `${C}/side-divider.tsx`,
-		find: "if (event.button !== 0 || dragging.current !== undefined) return;",
-		replace: "if (event.button !== 0) return;",
-		tests: SIDE_PANE,
-		fails: "one write, where it let go",
-	},
-	{
-		rule: "header items after the gear",
-		file: `${C}/session-header.tsx`,
-		find: "\t\t\t<SettingsGear name={info?.name} />\n\t\t\t{items.map(({ part, component: Item }) => (\n\t\t\t\t<span data-coding-header-item={part} key={part}>\n\t\t\t\t\t<Item session={session} />\n\t\t\t\t</span>\n\t\t\t))}",
-		replace:
-			"\t\t\t{items.map(({ part, component: Item }) => (\n\t\t\t\t<span data-coding-header-item={part} key={part}>\n\t\t\t\t\t<Item session={session} />\n\t\t\t\t</span>\n\t\t\t))}\n\t\t\t<SettingsGear name={info?.name} />",
-		tests: FRAME,
+		rule: "the transcript alone shows its one tab",
+		file: "plugins/layout/tab-bar.tsx",
+		find: BAND,
+		replace: `\tif (shown.length === 1 && !panes.get(shown[0]!)!.closable) return null;\n${BAND}`,
+		tests: AREA,
+		fails: "the transcript alone under its one tab",
 	},
 	{
 		rule: "4b sessions aren't level places",
@@ -412,29 +469,16 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "4b a level's rows are kept while its held level is",
 		file: `${C}/rail-model.ts`,
-		find: "if (kept !== undefined && kept.showThings === showThings && kept.thingName === inputs.thingName) return kept.level;",
+		find: "\tif (kept !== undefined) return kept;\n",
 		replace: "",
 		tests: MODEL,
 	},
+
 	{
 		rule: "4b things here and from above apart, the hidden ones apart",
 		file: `${C}/rail-model.ts`,
-		find: "above: rows.filter((row) => row.from !== null && !row.hidden).map(rowOf),",
-		replace: "above: rows.filter((row) => row.from !== null).map(rowOf),",
-		tests: MODEL,
-	},
-	{
-		rule: "4b the tree switch hides Places",
-		file: `${C}/rail-model.ts`,
-		find: "sections: switches.showTree ? inputs.sections : inputs.sections.filter((s) => s.id !== PLACES_SECTION),",
-		replace: "sections: inputs.sections,",
-		tests: MODEL,
-	},
-	{
-		rule: "4b the rail is blank only with no plugin's section to take it",
-		file: `${C}/rail-model.ts`,
-		find: "blank: !switches.showTree && inputs.sections.every((s) => s.id === ACTIVE_SECTION || s.id === PLACES_SECTION),",
-		replace: "blank: !switches.showTree,",
+		find: "const above = rows.filter((row) => row.from !== null && !row.hidden).map(rowOf);",
+		replace: "const above = rows.filter((row) => row.from !== null).map(rowOf);",
 		tests: MODEL,
 	},
 	{
@@ -445,137 +489,121 @@ const MUTATIONS: readonly Mutation[] = [
 		tests: [`${C}/test/open-dialog.test.ts`],
 	},
 	{
-		rule: "4b a menu holds the levels its row needs that no level holds",
-		file: `${C}/rail-data.tsx`,
-		find: "const menuNeeds = needs.filter((needed) => !levels.has(needed.at(-1)!));",
-		replace: "const menuNeeds = NO_NEEDS;",
-		tests: [`${C}/test/rail-view.test.ts`],
-	},
-	{
-		rule: "4b a folded session on a row's path is passed, not awaited",
-		file: `${C}/rail-model.ts`,
-		find: "if (at > rootIndex && sessionsOf(inputs.levels.get(row.path[at - 1]!)).has(workspace)) continue;",
-		replace: "",
-		tests: [`${C}/test/rail-view.test.ts`, `${C}/test/rail-model.test.ts`],
-	},
-	{
-		rule: "4b a dialog keeps its row's menu open while it is",
+		rule: "4b a menu holds the levels its row needs while it is open",
 		file: `${C}/rail-menu.tsx`,
-		find: "\t\tif (dialog === undefined) return;\n\t\topener.current.openMenu(row);",
-		replace: "\t\tif (dialog === undefined) return;",
-		tests: [`${C}/test/rail-view.test.ts`],
+		find: "const own = menus.source.useFacts(state.held ? levels.own : undefined);",
+		replace: "const own = menus.source.useFacts(undefined);",
+		tests: [`${C}/test/rail-view.stand-ins.test.tsx`],
+	},
+
+	{
+		rule: "ERNDL-1592 a level lists its sessions, newest first, before its places",
+		file: `${C}/rail-model.ts`,
+		find: ".sort((a, b) => touchedAt(b) - touchedAt(a));",
+		replace: ".sort((a, b) => touchedAt(a) - touchedAt(b));",
+		tests: MODEL,
 	},
 	{
-		rule: "4b the kinds are held for a thing row's menu",
+		rule: "ERNDL-1592 a level's things come after its sessions and places",
+		file: `${C}/rail-sections.tsx`,
+		find: "\t\t\t\t{level.places.map(item)}\n\t\t\t\t{model.showThings && held.present ? (\n\t\t\t\t\t<LevelThingRows model={model} path={held.path} workspace={level.workspace} />\n\t\t\t\t) : null}\n",
+		replace:
+			"\t\t\t\t{model.showThings && held.present ? (\n\t\t\t\t\t<LevelThingRows model={model} path={held.path} workspace={level.workspace} />\n\t\t\t\t) : null}\n\t\t\t\t{level.places.map(item)}\n",
+		tests: [`${C}/test/rail-view.stand-ins.test.tsx`],
+	},
+
+	{
+		rule: "4b a folded level's children are not followed: an open level its row holds watches them",
 		file: `${C}/rail-data.tsx`,
-		find: 'showThings || menuRow?.kind === "thing" ? {} : undefined',
-		replace: "showThings ? {} : undefined",
-		tests: [`${C}/test/rail-view.test.ts`],
-	},
-	{
-		rule: "4b a thing from above waits for the kinds before it offers Hide",
-		file: `${C}/rail-model.ts`,
-		find: "if (override === undefined) return LOADING;",
-		replace: "",
-		tests: MODEL,
-	},
-	{
-		rule: "4b no link while a held level on the way isn't known",
-		file: `${C}/rail-model.ts`,
-		find: "if (held.opensWith === undefined) return UNKNOWN;",
-		replace: "",
-		tests: MODEL,
-	},
-	{
-		rule: "4b no link while the tree is about to hold a level on the way",
-		file: `${C}/rail-model.ts`,
-		find: "if (treeHolds(row.path, at, rootIndex, inputs)) return UNKNOWN;",
-		replace: "",
-		tests: MODEL,
-	},
-	{
-		rule: "4b a folded level's children are not followed",
-		file: `${C}/rail-data.tsx`,
-		find: "const hold = useWorkspace(workspace, NO_FOLLOW);",
-		replace: 'const hold = useWorkspace(workspace, { follow: ["children"] });',
+		find: 'const hold = useWorkspace(workspace, INFO);\n\t\tconst held = hold.kind === "ready" ? hold.held : undefined;\n\t\t// Watched',
+		replace:
+			'const hold = useWorkspace(workspace, ["info", "children"]);\n\t\tconst held = hold.kind === "ready" ? hold.held : undefined;\n\t\t// Watched',
 		tests: [`${C}/test/rail-data.test.ts`],
 	},
+
 	{
-		rule: "4b a level and its listing stay one object while both are",
+		rule: "4b a level's facts stay one object while what the rail reads of them stays",
 		file: `${C}/rail-data.tsx`,
-		find: "const level = kept?.listed === listed ? kept.level : { ...held.level, things: listed };",
-		replace: "const level = { ...held.level, things: listed };",
+		find: "\t\t[kind, name, opensWith, present, makes, may],\n",
+		replace: "\t\t[kind, name, opensWith, present, makes, may, info],\n",
 		tests: [`${C}/test/rail-data.test.ts`],
 	},
+
 	{
-		rule: "4b the settings sheet owns the address while it is open",
-		file: `${C}/coding-app.tsx`,
-		find: 'if (route.value.kind !== "main") return;',
-		replace: "",
-		tests: [`${C}/test/settings-sheet.test.ts`],
-	},
-	{
-		rule: "4b Other things here: a bare row can be removed",
-		file: `${C}/settings-model.ts`,
-		find: "remove: may.move && !row.fixed,",
-		replace: "remove: may.move && row.letIn && !row.fixed,",
-		tests: SETTINGS_MODEL,
-	},
-	{
-		rule: "4b Other things here: a bare row can be renamed",
-		file: `${C}/settings-model.ts`,
-		find: "rename: may.rename,",
-		replace: "rename: may.rename && row.letIn,",
-		tests: SETTINGS_MODEL,
-	},
-	{
-		rule: "4b From above: no Hide on a shown override thing",
-		file: `${C}/settings-model.ts`,
-		find: "hide: may.hide && kinds[row.kind]?.override !== true",
-		replace: "hide: may.hide",
-		tests: SETTINGS_MODEL,
-	},
-	{
-		rule: "4b things only while the tree shows",
+		rule: "a place row's own Opens with names the app its tap opens",
 		file: `${C}/rail-model.ts`,
-		find: "const showThings = switches.showTree && switches.showThings;",
-		replace: "const showThings = switches.showThings;",
+		find: 'if (own?.kind !== "app" || inputs.apps?.byId.has(own.app) !== true) return undefined;',
+		replace: 'if (own?.kind !== "app") return undefined;',
 		tests: MODEL,
 	},
+
 	{
-		rule: "4b an app Opens with on the row's path picks its link",
+		rule: "a place row's mark reads its own facts",
 		file: `${C}/rail-model.ts`,
-		find: 'if (held.opensWith?.kind === "app") return { app: held.opensWith.app, at: workspace };',
-		replace: "",
+		find: "const app = holdsOwn(row) ? ownApp(own?.opensWith ?? null, inputs) : undefined;",
+		replace: "const app = holdsOwn(row) ? ownApp(null, inputs) : undefined;",
 		tests: MODEL,
 	},
+
 	{
-		rule: "4b the walk stops at the rail's root",
+		rule: "a session or a thing below a place opening with another app stays in the app drawing the rail",
 		file: `${C}/rail-model.ts`,
-		find: "for (let at = own; at >= rootIndex; at--) {",
-		replace: "for (let at = own; at >= 0; at--) {",
+		find: "const away = row.workspaceKind === SessionWorkspace.name ? undefined : ownApp(own.opensWith, inputs);",
+		replace: "const away = ownApp(own.opensWith, inputs);",
 		tests: MODEL,
 	},
-	{
-		rule: "4b an unregistered app gives the coding app",
-		file: `${C}/rail-model.ts`,
-		find: "named === undefined || named.app === CodingApp || inputs.appOf(named.app) === undefined",
-		replace: "named === undefined || named.app === CodingApp",
-		tests: MODEL,
-	},
-	{
-		rule: "4b only a place's own Opens with draws the app's icon",
-		file: `${C}/rail-model.ts`,
-		find: 'own: row.kind === "workspace" && named.at === row.workspace',
-		replace: "own: true",
-		tests: MODEL,
-	},
+
 	{
 		rule: "4b a thing the reader only manages opens its Settings face",
 		file: `${C}/rail-model.ts`,
-		find: "return row.letIn ? targetPath(row.path, target, app) : targetPath(row.path, target, SETTINGS_FACE);",
-		replace: "return targetPath(row.path, target, app);",
+		find: 'linkOf: (row) => inputs.links.href(targetOf(row), row.kind === "thing" && !row.letIn ? SETTINGS_FACE : undefined),',
+		replace: "linkOf: (row) => inputs.links.href(targetOf(row)),",
 		tests: MODEL,
+	},
+
+	{
+		rule: "a row drags its mention only where its type is on the page",
+		file: `${C}/rail-model.ts`,
+		find: "return part !== undefined && inputs.mentionTypes?.has(part.type) ? part : undefined;",
+		replace: "return part;",
+		tests: MODEL,
+	},
+	{
+		rule: "a session's row drags a session mention, not a workspace's",
+		file: `${C}/rail-model.ts`,
+		find: ": row.workspaceKind === SessionWorkspace.name\n\t\t\t\t? mentionPart(SessionMention",
+		replace: ": false\n\t\t\t\t? mentionPart(SessionMention",
+		tests: MODEL,
+	},
+	{
+		rule: "a row's mention is kept per row",
+		file: `${C}/rail-model.ts`,
+		find: "\tif (known !== undefined) return known;\n",
+		replace: "",
+		tests: MODEL,
+	},
+	{
+		rule: "a rail row's link drags its mention",
+		file: `${C}/rail-row-view.tsx`,
+		find: "dragMentions(event.dataTransfer, { from: row.workspace, mentions: [mention] }, address);",
+		replace: "",
+		tests: [`${C}/test/rail-view.stand-ins.test.tsx`],
+	},
+
+	{
+		rule: "Open in Coding only where the row's tap leaves the coding app",
+		file: `${C}/rail-model.ts`,
+		find: "const shown = away === undefined ? undefined : appOf(CodingApp, inputs);",
+		replace: "const shown = appOf(CodingApp, inputs);",
+		tests: MODEL,
+	},
+
+	{
+		rule: "a phone's × on the shown view shows the transcript",
+		file: `${C}/area-moves.ts`,
+		find: "const view = closed.focus === TRANSCRIPT || narrow ? undefined : closed.grid.views[closed.focus];",
+		replace: "const view = closed.focus === TRANSCRIPT ? undefined : closed.grid.views[closed.focus];",
+		tests: [`${C}/test/back-stack.stand-ins.test.tsx`],
 	},
 	{
 		rule: "4b an inert row has no menu",
@@ -587,24 +615,27 @@ const MUTATIONS: readonly Mutation[] = [
 	{
 		rule: "4b a session's menu waits for its own Workspace",
 		file: `${C}/rail-model.ts`,
-		find: "if (own?.may === undefined || own.makes === undefined) return LOADING;",
-		replace: "if (own === undefined) return NO_ITEMS;",
+		find: 'if (own.kind === "loading" || (withParent && parent.kind === "loading")) return LOADING_MENU;',
+		replace: 'if (own.kind === "loading") return NO_ITEMS;',
 		tests: MODEL,
 	},
+
 	{
 		rule: "4b Rename by the row's own tick",
 		file: `${C}/rail-model.ts`,
-		find: "if (own.may.rename)",
-		replace: "if (true)",
+		find: "if (rename !== undefined && row.workspaceKind !== Pi.name)",
+		replace: "if (row.workspaceKind !== Pi.name)",
 		tests: MODEL,
 	},
+
 	{
 		rule: "4b Move, Archive and Remove by the parent's Move",
 		file: `${C}/rail-model.ts`,
-		find: "if (!isRoot && parent!.may!.move) {",
-		replace: "if (!isRoot) {",
+		find: "const move = isRoot ? undefined : parent?.may.move;",
+		replace: "const move = isRoot ? undefined : own.may.move;",
 		tests: MODEL,
 	},
+
 	{
 		rule: "4b no Share on the root",
 		file: `${C}/rail-model.ts`,
@@ -613,40 +644,30 @@ const MUTATIONS: readonly Mutation[] = [
 		tests: MODEL,
 	},
 	{
-		rule: "4b Hide never on a shown override thing",
-		file: `${C}/rail-model.ts`,
-		find: "if (!here && may.hide && (row.hidden || !override))",
-		replace: "if (!here && may.hide)",
-		tests: MODEL,
-	},
-	{
 		rule: "4b a thing the reader isn't let in on is never moved",
 		file: `${C}/rail-model.ts`,
-		find: "if (here && may.move && !row.fixed && row.letIn)",
-		replace: "if (here && may.move && !row.fixed)",
+		find: "if (here && move !== undefined && !row.fixed && row.letIn)",
+		replace: "if (here && move !== undefined && !row.fixed)",
 		tests: MODEL,
 	},
+
 	{
 		rule: "4b plugin items only where they apply",
 		file: `${C}/rail-model.ts`,
-		find: "(action) => action.appliesTo === undefined || action.appliesTo(row),",
-		replace: "() => true,",
+		find: ".filter((action) => action.appliesTo === undefined || action.appliesTo(row))",
+		replace: ".filter(() => true)",
 		tests: MODEL,
 	},
-	{
-		rule: "4b + New only where makes offers something",
-		file: `${C}/rail-model.ts`,
-		find: "(heldOf(row.workspace)?.makes?.length ?? 0) > 0,",
-		replace: "true,",
-		tests: MODEL,
-	},
+
 	{
 		rule: "4b no ⚙ on a session",
 		file: `${C}/rail-model.ts`,
-		find: 'row.kind === "workspace" && row.presence.kind === "present" && row.workspaceKind !== SessionWorkspace.name',
-		replace: 'row.kind === "workspace" && row.presence.kind === "present"',
+		find: 'row.kind === "workspace" && row.presence.kind === "present" && row.workspaceKind !== SessionWorkspace.name\n\t\t\t\t? inputs.links.href(targetOf(row), SETTINGS_FACE)',
+		replace:
+			'row.kind === "workspace" && row.presence.kind === "present"\n\t\t\t\t? inputs.links.href(targetOf(row), SETTINGS_FACE)',
 		tests: MODEL,
 	},
+
 	{
 		rule: "4b a repeated id is reported and dropped",
 		file: `${C}/registries.ts`,
@@ -669,69 +690,6 @@ const MUTATIONS: readonly Mutation[] = [
 		tests: [`${C}/test/registries.test.ts`],
 	},
 	{
-		rule: "4b a section shows only at the levels it names",
-		file: `${C}/settings-model.ts`,
-		find: "const registry = inputs.sections.filter((section) => section.levels.includes(at));",
-		replace: "const registry = inputs.sections;",
-		tests: SETTINGS_MODEL,
-	},
-	{
-		rule: "4b an interface's section claims every kind implementing it",
-		file: `${C}/settings-model.ts`,
-		find: "const claims = (kind: KindName) => kind === name || kinds[kind]?.implements === name;",
-		replace: "const claims = (kind: KindName) => kind === name;",
-		tests: SETTINGS_MODEL,
-	},
-	{
-		rule: "4b Other things here gets only what no section claims",
-		file: `${C}/settings-model.ts`,
-		find: ".filter((row) => row.from === null && !claimed(row))",
-		replace: ".filter((row) => row.from === null)",
-		tests: SETTINGS_MODEL,
-	},
-	{
-		rule: "4b an override kind's section is the one in effect",
-		file: `${C}/settings-model.ts`,
-		find: "if (view?.override === true) {",
-		replace: "if (false) {",
-		tests: SETTINGS_MODEL,
-	},
-	{
-		rule: "4b an unknown section reads as the list",
-		file: `${C}/settings-model.ts`,
-		find: "shown: inputs.shown !== undefined && known(inputs.shown) ? inputs.shown : undefined,",
-		replace: "shown: inputs.shown,",
-		tests: SETTINGS_MODEL,
-	},
-	{
-		rule: "4b Add only where makes offers a claimed kind",
-		file: `${C}/settings-model.ts`,
-		find: "can: { add: makes.some(claims), hide: may.hide },",
-		replace: "can: { add: true, hide: may.hide },",
-		tests: SETTINGS_MODEL,
-	},
-	{
-		rule: "4b a one-per-place kind's one here is removed only with Move and not fixed",
-		file: "plugins/things/one-per-place-state.ts",
-		find: "remove: here !== undefined && !here.fixed && may.move,",
-		replace: "remove: here !== undefined,",
-		tests: ["plugins/things/test/one-per-place-state.test.ts"],
-	},
-	{
-		rule: "4b a one-per-place kind's hidden ones from above apart",
-		file: "plugins/things/one-per-place-state.ts",
-		find: "above: above.filter((row) => !row.hidden),",
-		replace: "above,",
-		tests: ["plugins/things/test/one-per-place-state.test.ts"],
-	},
-	{
-		rule: "4b a section id is checked at the address",
-		file: `${C}/app-route.ts`,
-		find: "checkValue(ViewId, section) !== undefined",
-		replace: "false",
-		tests: [`${C}/test/app-route.test.ts`],
-	},
-	{
 		rule: "4b Pi opens with the coding app once its Opens with is null",
 		file: `${C}/starter.ts`,
 		find: "if (info.opensWith === null)",
@@ -750,57 +708,16 @@ const MUTATIONS: readonly Mutation[] = [
 		file: `${C}/coding-app.tsx`,
 		find: "const railRoot = root ?? path[0]?.workspace ?? piId;",
 		replace: "const railRoot = root ?? path[0]?.workspace;",
-		tests: APP,
-	},
-	{
-		rule: "4b an unknown section in the address is replaced by the list",
-		file: `${C}/coding-app.tsx`,
-		find: "if (unknown) route.replace(SETTINGS_LIST);",
-		replace: "",
-		tests: [`${C}/test/settings-sheet.test.ts`],
-	},
-	{
-		rule: "4b ~settings on a thing falls back to the main area",
-		file: `${C}/coding-app.tsx`,
-		find: "if (misplaced) route.replace(MAIN);",
-		replace: "",
-		tests: APP,
-	},
-	{
-		rule: "4b the gear opens the level's settings sheet in the app's piece",
-		file: `${C}/coding-app.tsx`,
-		find: "<SettingsOpener.Provider value={() => route.go(SETTINGS_LIST)}>",
-		replace: "<SettingsOpener.Provider value={() => route.replace(SETTINGS_LIST)}>",
-		tests: [`${C}/test/settings-sheet.test.ts`],
-	},
-	{
-		rule: "4b a desktop's section pick replaces the address",
-		file: `${C}/settings-sheet.tsx`,
-		find: 'onClick={() => model.open(entry.id, "replace")}',
-		replace: 'onClick={() => model.open(entry.id, "push")}',
-		tests: [`${C}/test/settings-sheet.test.ts`],
-	},
-	{
-		rule: "4b a phone's section pick pushes",
-		file: `${C}/settings-sheet.tsx`,
-		find: 'onClick={() => model.open(one.id, "push")}',
-		replace: 'onClick={() => model.open(one.id, "replace")}',
-		tests: [`${C}/test/settings-sheet.test.ts`],
-	},
-	{
-		rule: "4b the tree hidden holds no level's children",
-		file: `${C}/rail-data.tsx`,
-		find: "listChildren={switches.showTree}",
-		replace: "listChildren",
-		tests: [`${C}/test/rail-data.test.ts`],
+		tests: APP_STAND_INS,
 	},
 	{
 		rule: "4b a level's things are held only while it is expanded",
-		file: `${C}/rail-data.tsx`,
-		find: "listThings={showThings && open && !inert}",
-		replace: "listThings={showThings && !inert}",
-		tests: [`${C}/test/rail-data.test.ts`],
+		file: `${C}/rail-sections.tsx`,
+		find: '\tif (!model.folds(row) || opening === "folded") return null;\n',
+		replace: "\tif (!model.folds(row)) return null;\n",
+		tests: [`${C}/test/rail-data.stand-ins.test.tsx`],
 	},
+
 	{
 		rule: "4b a row's line draws again only for its own change",
 		file: `${C}/rail-row-view.tsx`,
@@ -809,12 +726,13 @@ const MUTATIONS: readonly Mutation[] = [
 		tests: [`${C}/test/rail-data.test.ts`],
 	},
 	{
-		rule: "4b a plugin section's Hold is rendered by the frame",
-		file: `${C}/rail-data.tsx`,
-		find: "section.Hold === undefined ? null : <section.Hold key={section.id} root={root} />,",
-		replace: "null,",
-		tests: [`${C}/test/rail-view.test.ts`],
+		rule: "the phone's drawer keeps the rail mounted while closed",
+		file: `${C}/app-frame.tsx`,
+		find: "<Drawer.Portal keepMounted>",
+		replace: "<Drawer.Portal>",
+		tests: [`${C}/test/rail-view.stand-ins.test.tsx`],
 	},
+
 	{
 		rule: "ERNDL-1547: the agents' project make passes `private` on: Private in its make's commit when asked",
 		file: `${C}/worker.ts`,
@@ -822,6 +740,100 @@ const MUTATIONS: readonly Mutation[] = [
 		replace: "execute: async ({ workspace, name, private: _, ...input }, _api, context) => {",
 		tests: [`${C}/test/worker.test.ts`],
 		fails: "the project made Private in its make's commit",
+	},
+	{
+		rule: "things-decisions 235: Hide on every thing from above, an override kind's too",
+		file: `${C}/rail-model.ts`,
+		find: "if (!here && hide !== undefined)",
+		replace: "if (!here && hide !== undefined && row.hidden)",
+		tests: MODEL,
+	},
+	{
+		rule: "a tap in Things · N opens the thing in the session's area",
+		file: `${C}/session-things.tsx`,
+		find: 'if (target.kind === "thing" && side !== undefined) side.open(target.thing);',
+		replace: "if (false) side.open(target.thing);",
+		tests: [`${C}/test/open-area.stand-ins.test.tsx`],
+		fails: "~thing/",
+	},
+	{
+		rule: "a session's area: each conversation's is stored under its own key (ERNDL-1631)",
+		file: `${C}/area-grid.ts`,
+		find: "return conversation === null ? ",
+		replace: "return true ? ",
+		tests: AREA_GRID,
+		fails: "pi.coding.session",
+	},
+	{
+		rule: "the coding app's piece names a subagent's conversation (ERNDL-1631)",
+		file: `${C}/app-route.ts`,
+		find: 'if (inner.length === 0) return { value: { kind: "conversation", conversation }, inner: [] };',
+		replace: "if (inner.length === 0) return undefined;",
+		tests: [`${C}/test/app-route.test.ts`],
+	},
+	{
+		rule: "ERNDL-1810: a first message already out is left to its answer when the start screen closes",
+		file: `${C}/start-composer.tsx`,
+		find: 'if (stage === "out") return;',
+		replace: "",
+		tests: [`${C}/test/start-send.test.ts`],
+		fails: "the message not given back",
+	},
+	{
+		rule: "ERNDL-1810: a kept session's location is shown read only until the retry",
+		file: `${C}/start-composer.tsx`,
+		find: 'kept.kind === "ready" ? (',
+		replace: "false ? (",
+		tests: [`${C}/test/start-retry.test.ts`],
+		fails: '[data-sessions-location-words]")?.textContent.includes("p3")',
+	},
+	{
+		rule: "ERNDL-1810: a session made in the kept one's stead works where the screen showed",
+		file: `${C}/start-composer.tsx`,
+		find: 'const at = kept.kind === "ready" ? { kept: kept.session, location: kept.location } : { kept: undefined };',
+		replace: 'const at = { kept: kept.kind === "ready" ? kept.session : undefined };',
+		tests: [`${C}/test/start-retry.test.ts`],
+		fails: "made at Home, as the screen showed",
+	},
+	{
+		rule: "ERNDL-1810: a kept session known gone is let go",
+		file: `${C}/start-composer.tsx`,
+		find: "if (gone !== undefined) setTried(",
+		replace: "if (false) setTried(",
+		tests: [`${C}/test/start-retry.test.ts`],
+		fails: '[data-composer-state]") === null',
+	},
+	{
+		rule: "ERNDL-1810: the composer's end ends every held-files send it started",
+		file: "plugins/transcript/files-at-send.tsx",
+		find: "for (const send of sends) send.composerEnded();",
+		replace: "",
+		tests: [`${C}/test/start-apply.test.ts`],
+		fails: '[data-message]")?.textContent.includes("apply me") === true',
+	},
+	{
+		rule: "ERNDL-1810: a late answer of an upload whose state is gone never brings it back",
+		file: "plugins/transcript/uploads.ts",
+		find: "if (gone()) {\n\t\t\t\t\tjobs.delete(id);\n\t\t\t\t\treturn settled();\n\t\t\t\t}",
+		replace: "",
+		tests: [`${C}/test/start-apply.test.ts`],
+		fails: "nothing said",
+	},
+	{
+		rule: "ERNDL-1810: a late answer of an upload whose state is gone lets go of its file",
+		file: "plugins/transcript/uploads.ts",
+		find: "if (gone()) {\n\t\t\t\t\tjobs.delete(id);\n\t\t\t\t\treturn settled();",
+		replace: "if (gone()) {\n\t\t\t\t\treturn settled();",
+		tests: [`${C}/test/start-apply.test.ts`],
+		fails: "its file collected",
+	},
+	{
+		rule: "ERNDL-1810: a late progress of an upload whose state is gone never brings it back",
+		file: "plugins/transcript/uploads.ts",
+		find: "if (abort.signal.aborted || gone()) return;",
+		replace: "if (abort.signal.aborted) return;",
+		tests: [`${C}/test/start-apply.test.ts`],
+		fails: "nothing said",
 	},
 ];
 

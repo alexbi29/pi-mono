@@ -12,22 +12,19 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, it } from "node:test";
-import { BACKGROUND_CONTEXT as context, MachineV1, obj, plugin, ThisDevice, until } from "@earendil-works/p4/v1";
-import { ids } from "@earendil-works/p4/v1/testing";
+import { BACKGROUND_CONTEXT as context, obj, plugin, until } from "@earendil-works/p4/v1";
+import { ids, within } from "@earendil-works/p4/v1/testing";
 import {
 	createCodingTools,
 	fauxAssistantMessage,
 	fauxText,
 	fauxToolCall,
-	type HeldThing,
-	interfaceSlot,
-	MachineEnvs,
-	type OpenHarness,
 	piEnvDaemons,
 	ROOT_CONVERSATION_ID,
 	type SubmissionId,
 } from "@earendil-works/p4/v1/worker";
-import { eventually, within } from "../../../test/until.ts";
+import type { OpenHarness } from "@earendil-works/p4/v1/worker/harness";
+import { type HeldThing, interfaceSlot } from "@earendil-works/p4/v1/worker/harness";
 import {
 	FAUX,
 	type HarnessWorld,
@@ -38,7 +35,10 @@ import {
 	partFacet,
 	SENDER,
 	SETTINGS,
-} from "../../harness/test/world.ts";
+} from "../../../test/harness-world.ts";
+import { eventually } from "../../../test/until.ts";
+import { MachineV1, ThisDevice } from "../contract.ts";
+import { MachineEnvs } from "../contract.worker.ts";
 import environmentsWorker from "../worker.ts";
 
 const testNames = plugin("test");
@@ -62,7 +62,7 @@ const DEVICE_HELD = {
 } as unknown as HeldThing;
 
 /** The machine part's slot: where the sessions plugin's holding lists the machines for this plugin's part. */
-const MACHINES_SLOT = interfaceSlot(MachineV1.name, "p4.environments");
+const MACHINES_SLOT = interfaceSlot(MachineV1.name, "pi.environments");
 
 /** A holding of the fixture's model provider, the tools, and This device while `held` (also at the machine part's slot). */
 const holding = (held: boolean) =>
@@ -88,8 +88,10 @@ async function settled(harness: OpenHarness, id: SubmissionId) {
 	return (await (await harness.durable.submission(id, context))!.wait(context)).status;
 }
 
-/** Submits one turn whose model calls `bash` with `command`, then answers: its tool result, and the system text the
- * model saw at the turn's first request (the machine section in effect, as the system messages replay it). */
+/**
+ * Submits one turn whose model calls `bash` with `command`, then answers: its tool result, and the system text the
+ * model saw at the turn's first request (the machine section in effect, as the system messages replay it).
+ */
 async function bashTurn(harness: OpenHarness, command: string, requestId: string) {
 	let system = "";
 	FAUX.setResponses([
@@ -125,7 +127,7 @@ describe("the machine part in the harness", () => {
 			holding: holding(true),
 			settings: { ...SETTINGS, location: { machine: DEVICE, folder: ids.folder(folder) } },
 			facets: [
-				{ name: "p4.environments", facet: environmentsWorker },
+				{ name: "pi.environments", facet: environmentsWorker },
 				partFacet("test.tools", Tools, () => ({ tools: [{ ...bash, direct: true }] })),
 			],
 		});
@@ -148,13 +150,13 @@ describe("the machine part in the harness", () => {
 			holding: holding(true),
 			settings: { ...SETTINGS, location: { machine: DEVICE, folder: ids.folder(folder) } },
 			facets: [
-				{ name: "p4.environments", facet: environmentsWorker },
+				{ name: "pi.environments", facet: environmentsWorker },
 				partFacet("test.tools", Tools, () => ({ tools: [{ ...bash, direct: true }] })),
 			],
 		});
 		const harness = await world.harness(context);
 		assert.ok((await bashTurn(harness, "pwd", "r-before")).text.includes(folder));
-		await world.reload("p4.environments", context);
+		await world.reload("pi.environments", context);
 		const after = await bashTurn(harness, "pwd", "r-after");
 		assert.ok(!after.result.isError && after.text.includes(folder), after.text);
 		assert.deepEqual(world.errors, []);
@@ -167,7 +169,7 @@ describe("the machine part in the harness", () => {
 		try {
 			world = await harnessWorld(context, {
 				holding: holding(true),
-				facets: [{ name: "p4.environments", facet: environmentsWorker }],
+				facets: [{ name: "pi.environments", facet: environmentsWorker }],
 			});
 		} finally {
 			if (flag === undefined) delete process.env.P4_LOCAL_PI_ENV;
@@ -181,9 +183,9 @@ describe("the machine part in the harness", () => {
 		);
 		const env = await byKind
 			.get(ThisDevice.name)!
-			.env(DEVICE, { machine: DEVICE, folder: ids.folder("/tmp") }, context);
+			.env(DEVICE, ids.workspace("w1"), { machine: DEVICE, folder: ids.folder("/tmp") }, context);
 		assert.ok((await env.exec("true", {}, context)).ok, "the connection works before the reload");
-		await world.reload("p4.environments", context);
+		await world.reload("pi.environments", context);
 		await eventually(
 			() =>
 				env.exec("true", {}, context).then(

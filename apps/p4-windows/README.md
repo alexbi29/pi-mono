@@ -3,16 +3,26 @@
 The Windows app of p4: a native window that shows a Pi's page, with the system's caption buttons floating over the
 page and the page told where they are (its safe areas). The plan and the decisions are in ERNDL-1085 ("Windows app:
 skeleton"); it parallels the macOS app (`apps/p4-mac`, ERNDL-1084). C# with WinUI 3 (Windows App SDK 2.7) and
-WebView2, unpackaged and self-contained, Windows 11 on x64 and ARM64, Release builds with Native AOT.
+WebView2, unpackaged and self-contained, Windows 11 on x64 and ARM64, Release builds with Native AOT. Builds for people
+are packed as MSIX from the published app (below, "The package"; ERNDL-1387), and update themselves through Windows
+(below, "Updates"; ERNDL-1388).
 
-**For now the Pi is a stand-in.** The app shows the host bridge's shared stand-in pages (`stand-in.html` with
-`stand-in.js`, and the page with no sign-in, `stand-in-signed-out.html` with `stand-in-signed-out.js`, from
-`apps/p4/plugins/host-bridge/test/fixture/`, ERNDL-1474, section 8, copied into the app's `StandIn` folder by the
-build), answered by `Pi/StandInChannel.cs`. The page is p4's real page bridge in a small page (the page with no sign-in:
-p4's signed-out script): a top bar marked for dragging with a control in it, and the values it applied. Remote Pis come
-first (owner, 2026-12-01): the channel to a remote Pi takes the stand-in's place as the window's channel (ERNDL-1088,
-its Windows part ERNDL-1227; `IPiChannel`: the model of the page knows no other). A Pi on this PC waits for p4's command
-channel to be safe on Windows (ERNDL-1059).
+**The Pi is the default Pi on this PC, else a stand-in.** Once p4 made the default Pi's data directory
+(`%LOCALAPPDATA%\Pi\Pis\default`: `p4` started it once), the app shows that Pi: it asks the Pi's server for its
+origin and owner links over p4's command channel on Windows, the server's named pipe, and believes an answer only once
+the pipe's holder proved it holds the key the server wrote into its data directory (`Pi.Core/LocalPiChannel.cs`; p4's
+`apps/p4/src/local-pipe.ts`, ERNDL-1059); the app never starts or stops that Pi (`p4 start` does). Another Pi on this
+PC is chosen on the command line as p4 chooses it: `Pi.exe --pi dev` shows `p4 --pi dev`'s Pi, `Pi.exe --dir <path>`
+`p4 --dir <path>`'s (for a command line p4 refuses, the window says why in a dialog and closes; `Pi.Core/PiChoice.cs`),
+never the stand-in: the window waits for one that isn't running. The packaged app gets no command line from Start;
+its app execution alias gives it one: `pi-app --pi dev`. Restart to Update starts the new version on the same Pi.
+Without the default Pi, the app shows the host bridge's shared stand-in
+pages (`stand-in.html` with `stand-in.js`, and the page with no sign-in, `stand-in-signed-out.html` with
+`stand-in-signed-out.js`, from `apps/p4/plugins/host-bridge/spec/fixture/`, ERNDL-1474, section 8, copied into the
+app's `StandIn` folder by the build), answered by `Pi/StandInChannel.cs`. The page is p4's real page bridge in a
+small page (the page with no sign-in: p4's signed-out script): a top bar marked for dragging with a control in it, and
+the values it applied. Remote Pis come first (owner, 2026-12-01): the channel to a remote Pi comes beside them as a
+window's channel (ERNDL-1088, its Windows part ERNDL-1227; `IPiChannel`: the model of the page knows no other).
 
 **Signing in** is p4's own (`Pi.Core/PageSignIn.cs`; the window's states in `Pi.Core/WindowState.cs`, shared with the
 macOS app on ERNDL-1474): the web view keeps one sign-in per Pi in the origin's storage, as a p4 browser does. The
@@ -59,6 +69,9 @@ tools/vm format            # dotnet format in the VM, the C# files it changed co
 tools/vm ui-test           # the UI tests (they take the VM's screen)
 tools/vm publish           # Release with Native AOT (needs the MSVC Build Tools: tools/vm setup --native-aot)
 tools/vm measure win-arm64 # publish, size; time to shown and settled memory, stand-in's page and a blank one
+tools/vm package           # publish x64 and ARM64, a test-signed bundle of both, installed (identity features)
+tools/vm package-test      # package, then the package's tests (they install and remove it)
+tools/vm update-test       # N-1 and N packages with a feed on localhost, then the update tests (they install N-1)
 tools/vm shot              # the VM's screen
 tools/vm eval 'innerWidth' # JavaScript in the page, over WebView2's DevTools
 tools/vm page-shot         # the page's pixels, over WebView2's DevTools
@@ -66,7 +79,7 @@ tools/vm input hittest 400,24 70,24   # by hand: what Windows answers there (cap
 ```
 
 `tools/vm sync` also copies the fixture's files the projects take (the stand-in, `conformance.json`) to
-`C:\dev\p4\plugins\host-bridge\test\fixture`, beside the app's folder as in the repo. `tools/vm` with no arguments lists
+`C:\dev\p4\plugins\host-bridge\spec\fixture`, beside the app's folder as in the repo. `tools/vm` with no arguments lists
 everything; it uses whichever VM runs (`PI_WIN_TARGET=qemu` or `parallels` when both do). SSH commands run in Windows'
 service session, where windows are invisible, so the app and the UI tests start in the signed-in user's session through
 a one-off scheduled task (`C:\Tools\desktop-run.ps1`). The page's DevTools are opened by WebView2's own environment
@@ -77,8 +90,9 @@ Under QEMU, WebView2 renders on the CPU, so numbers need Parallels (with its GPU
 catches more without a GPU (QEMU), where the window's first frames come late.
 
 On a Windows PC, the same from the folder: `dotnet build Pi\Pi.csproj -r win-x64 -p:Platform=x64`, `dotnet test
-Pi.Core.Tests`, and with `PI_APP` naming the built `Pi.exe`, `dotnet test Pi.UITests` on the desktop (`tools/vm` passes
-`-p:Platform` there only to keep the VM's builds apart);
+Pi.Core.Tests`, and with `PI_APP` naming the built `Pi.exe`, `dotnet test Pi.UITests --filter TestCategory!=Package`
+on the desktop (the package's tests install and remove packages: `tools/vm package-test`; `tools/vm` passes
+`-p:Platform` only to keep the VM's builds apart);
 `dotnet publish Pi\Pi.csproj -c Release -r win-x64 -p:Platform=x64` for the Native AOT build (with the MSVC Build
 Tools). `Pi.Core` has no Windows dependency, so its tests should run with any .NET 10 SDK (`dotnet test
 Pi.Core.Tests`); only Windows ran them so far: the Macs this was built on have no .NET SDK.
@@ -116,7 +130,8 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the macOS app follo
   read as `conformance.json` expects, and every trace for any host and for the apps run through the model of the page,
   its state machine and the bridge's numbers and scripts), the safe areas and their JSON, the host bridge's messages and
   scripts and from which origin a message is taken, its calls into a web view (`WebViewBridgeTests.cs`: the scripts in
-  order, a failure holding up nothing after it, the pointer's latest, the numbers), the Pi's origin, the pointer the
+  order, a failure holding up nothing after it, the pointer's latest, the numbers), the Pi the command line chooses
+  (`PiChoice`), the Pi's origin, the pointer the
   page hears of and where the window may drag, the window's caption and what a resize makes anew, when the page is shown
   (the cover: a `ready` to the latest `hello`), where a link goes (only a person opens another app), the window's table
   with its recovery rows (`WindowStateTests.cs`, every row as the shared traces have it), the crash log's line, the
@@ -162,6 +177,32 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the macOS app follo
   Each launch has a WebView2 user data folder of its own, removed afterwards. The tests change Windows settings for
   their run (light or dark, animation effects, text size) and put them back, also when they fail; a run killed at
   `tools/vm`'s timeout leaves them changed.
+- **The package** (`PackageTests.cs`, category Package, `tools/vm package-test` on the bundle `PI_BUNDLE` names,
+  packed with the feed `PI_FEED`; the other commands leave them out): the bundle holds x64 and ARM64 and installs
+  this PC's, for the person with the desktop session's limited token, as "Pi" by Earendil Inc. (the signer's CN and
+  the manifest's publisher name); the package carries its channel's `Pi.appinstaller`, naming the feed and this very
+  bundle; launched from its AUMID on a PC where Pi never ran, it shows its page and writes its data to
+  `%LocalAppData%\Earendil.PiDev`, nothing to the package's `LocalCache` (mutation-checked: `packagedClassicApp` fails
+  it); started through its alias `pi-app` with `--dir` naming a directory where no Pi runs, it waits for
+  that Pi instead of showing the stand-in's page. The tests touch only packages of the bundle's family (its name and
+  signer: a release-signed `Earendil.PiDev` stays), remove those installed before and the bundle's at their end. The
+  person's data folder waits at `%LocalAppData%\Earendil.PiDev.package-test` while the data test runs; a run killed
+  meanwhile leaves it there, and the next run puts it back; a data folder found in its place is kept as
+  `Earendil.PiDev.package-test-<time>` (named in the test's output), never deleted.
+- **The updates** (`UpdateTests.cs`, category Update, `tools/vm update-test` on the packages `PI_UPDATE` names, made
+  for the VM's architecture with the feed `https://localhost:8765/Pi.appinstaller`; `FeedServer.cs` serves them over
+  HTTPS with a certificate the VM trusts, ranges as dl.earendil.com answers them, and counts what it sent), on a PC
+  where Pi has no data (the data folder moved aside and put back): N-1, installed as the person installs it and
+  launched from its AUMID, finds N and downloads it, under 3 MB (N's only changed file is `Pi.exe`), its page shown
+  and answering while the download is held open; Restart to Update, clicked with real input, ends on N, started by
+  Windows with `--updated`, its data kept (a line of `crash.log`, a file in its WebView2 profile); a failed Restart to
+  Update (the feed gone) says so and leaves N-1 running with Restart to Update offered again; quitting and launching
+  once no process of the package runs ends on N, and a launch right after quitting usually runs N-1, which offers
+  Restart to Update again; no network, a 404 and a bundle of another signer leave N-1, alone and without Restart to
+  Update; removing the package keeps the data. Mutation-checked: no deferred registration (no Restart to Update), no
+  `RegisterApplicationRestart` (the app is not started again), no check of the bundle's identity (another signer's
+  bundle staged); versions compared as text fail `Pi.Core.Tests`. Not caught end to end: forgetting the last check
+  once an update is staged (a fresh install has none to forget; the unit tests have it).
 - **By hand, at sign-off,** with a GPU: Snap Layouts on hover; F11 in and out; light and dark, the caption glyphs
   included; no flash and no jump while loading; 100, 150 and 200 % scaling and moving between screens; the text size
   changed while the app runs; copy and paste, F5, DevTools (F12) in a Release build; x64 on a PC.
@@ -169,6 +210,89 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the macOS app follo
   (`apps/p4/plugins/host-bridge/test/`) cover it.
 - **Not tested:** which failed loads mean the Pi is gone (`PageHost.Unreachable`, over WebView2's own error status,
   which Pi.Core cannot name): the stand-in is never unreachable. A real channel comes with ERNDL-1088.
+
+## The package
+
+Builds for people are MSIX (ERNDL-1219, ERNDL-1387): one package per architecture, packed from its `dotnet publish`
+folder, in one `.msixbundle` that installs for the person without admin rights and that App Installer shows as "Pi"
+by Earendil Inc. Development builds stay unpackaged, with the same data folder.
+
+- `Package/AppxManifest.xml`: the manifest. Name `Earendil.PiDev`; `uap10:RuntimeBehavior="win32App"` with `mediumIL`
+  and `runFullTrust`, so the app's writes to AppData and HKCU are real ones, its data in `%LocalAppData%\Earendil.PiDev`
+  and not in the package's private folder, which an uninstall deletes; no `uap17:UpdateWhileInUse` (Windows would
+  ignore the forced shutdown Restart to Update needs); the app execution alias `pi-app.exe`, so the packaged app can
+  be started with a command line (`--pi`, `--dir`; not `pi.exe`, the coding agent's command). `pack.ps1` sets
+  Publisher, Version and the architecture.
+- `Package/pack.ps1`: per publish folder (its architecture read from `Pi.exe`), the folder less its `.pdb` files, the
+  manifest, the logos and a `resources.pri` that indexes the logos and `Pi.pri` together, in `Pi.pri`'s place (a
+  `resources.pri` of the logos alone beside `Pi.pri` crashed the app at start: WinUI then read only that one); then
+  `makeappx pack` and `makeappx bundle`. Unsigned: only the bundle is signed (measured: the packages in it need no
+  signatures). It refuses a version that is not a UTC minute before any work, empties its output folder or fails (a
+  file left from an earlier run is never packed again), writes the channel's file beside the bundle only once the
+  bundle is made, and leaves the templates' comments out of what it writes.
+- `Package/sign.ps1`: signs the bundle, the one step that changes when Earendil Inc.'s certificate exists (ERNDL-1327:
+  Artifact Signing). Today it signs with a certificate in the user's store.
+- The channel's App Installer file (template `Package/Pi.appinstaller`): given the channel's addresses (`-FeedUri`,
+  where the file is published; `-BundleUri`, where this bundle is), `pack.ps1` writes it beside the bundle, naming
+  this bundle, to publish after it (dl.earendil.com, ERNDL-1608), and puts the same file at each package's root,
+  where the app reads its channel's feed address (ERNDL-1388): the same package name serves nightly and stable, so
+  the channel comes with the build. Without them the package names no feed and never updates (a development
+  package). No update settings in it: the app drives its updates.
+- `Package/sdk.ps1`: makeappx, makepri and signtool come from the `Microsoft.Windows.SDK.BuildTools` package
+  `Pi.csproj` pins, found where Pi's last restore put it (`project.assets.json`), so every machine packs with the same
+  tools, Windows SDK installed or not; a tool's output, stderr included, is shown when it fails.
+- `Package/logos.sh` makes `Package/Assets` from p4-mac's logo: each logo at scale 100, 200 and 400, the app list's at
+  every target size, plated, unplated and light unplated, as Microsoft's app icon guide asks (without the unplated
+  ones the taskbar puts the icon on an accent-coloured plate).
+- The version is `YYYY.MMDD.HHMM.0`, the commit's UTC minute, its parts written as numbers (09:05 on 8 January 2027
+  is `2027.108.905.0`). `tools/vm package` takes HEAD's commit's minute, or now's when the app's files differ from
+  HEAD's.
+- `tools/vm package` signs with the VM's test certificate (`CN=Earendil Inc., O=Earendil Inc. (test signing), C=US`),
+  made at the first run and trusted by that VM only (Trusted People). Its CN is the real one's, because App Installer
+  names the publisher by the signer's CN; its O keeps its packages a different identity from the real ones.
+- Sizes (ARM64 VM, 2026-12-08): 25.8 MB ARM64, 25.9 MB x64, 51.7 MB the bundle of both.
+
+## Updates
+
+A packaged build updates itself through Windows (ERNDL-1219, ERNDL-1388): it reads its channel's feed, has Windows
+download the changed blocks in the background, and installs when the person quits or clicks **Restart to Update**. A
+development build (unpackaged) and a package made without a feed never update.
+
+- **The feed** is the address in the `Pi.appinstaller` at the package's root (`AppInstaller/@Uri`; each channel's
+  build carries its own). The app reads the file at that address itself, within 30 s (`Pi.Core/UpdateFeed.cs`, as
+  untrusted input: UTF-8, no DTD, at most 64 KB, App Installer's schema, its `MainBundle` this package's `Name` and
+  `Publisher`, its own `Uri` the channel's, every address HTTPS, its version newer as four numbers, one `MainBundle`
+  and nothing else): Windows' `CheckUpdateAvailabilityAsync` answers only for a package installed from an
+  `.appinstaller`, and people install the bundle.
+- **The bundle's own identity** (`Pi.Core/BundleManifest.cs`; owner, 2026-12-07): before the download, the app reads
+  the bundle's `AppxMetadata/AppxBundleManifest.xml` with three or four byte ranges (the file's last 64 KB, its
+  central directory when they did not hold it, the manifest's entry) and downloads only a bundle that names this
+  package's `Name` and `Publisher` at the feed's version: Windows installs any trusted bundle it is given, one of
+  another signer as a second app beside Pi (measured). Not caught: a host that answers the app's ranges with one
+  bundle and Windows' download with another; and a feed changed after the check, which App Installer reads again at
+  Restart to Update (Windows then still requires the bundle to match that feed's `MainBundle`: measured, 0x8008020C).
+  The app names itself to the host (`User-Agent: Pi/<version>`).
+- **When** (`Pi.Core/UpdateState.cs`): at launch when the last check is 4 h old or more, then every 4 h, one piece of
+  work at a time (a Restart to Update asked during a check or a download waits for its end). The last check's time is
+  `last-update-check` in the data folder, kept when a check ends with nothing to download; while an update is staged
+  there is none, so every launch checks at once.
+- **Download:** `PackageManager.AddPackageByUriAsync(bundle)` with `DeferRegistrationWhenPackagesAreInUse`: Windows
+  fetches the changed 64 KB blocks, checks the signature and stages the package, and registers it at the next launch
+  once no process of the package runs (the app's WebView2 processes carry its identity and end 0.2 to 0.3 s after it,
+  measured; a launch before that runs the old version again, which checks at once and offers Restart to Update
+  again).
+- **Restart to Update**, a button left of the caption buttons while an update is staged (`PiWindow`'s `UpdateBar`;
+  its width is part of the trailing caption buttons' the page is told of, so the page and the covered caption keep
+  clear of it): `RegisterApplicationRestart("--updated")`, with the Pi shown named again (`--pi` or `--dir`), then
+  `AddPackageByAppInstallerFileAsync(feed, ForceTargetAppShutdown)`: Windows ends the app, registers the new version
+  and starts it with `--updated` (measured: about 10 s in the VM; the reference's 60 s minimum running time does not
+  apply to an update). App Installer reads the feed again from its own `Uri`, so the file must be served there.
+- **Failures** keep the running version and try again at the next check; a failed Restart to Update keeps Restart to
+  Update offered. A failed Restart to Update says so in a dialog; a failed check or download is not shown in the
+  window (Settings will, ERNDL-1233).
+- References (learn.microsoft.com): `PackageManager.AddPackageByUriAsync(Uri, AddPackageOptions)`,
+  `AddPackageOptions.DeferRegistrationWhenPackagesAreInUse`, `PackageManager.AddPackageByAppInstallerFileAsync`,
+  `AddPackageByAppInstallerOptions`, `RegisterApplicationRestart`, `GetCurrentPackageFullName`.
 
 ## Known limits
 
@@ -216,11 +340,14 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the macOS app follo
   may be lost with it (measured: 1 run of 2 right after launch). A Pi's page that checks its own sign-in then holds none
   and says so (`signedOut`), and the person's Sign in redeems a new owner link (the stand-in, which serves its page by
   the sign-ins it gave, shows its page all the same).
-- Not measured: whether WebView2 can fail the page's scripts, or end a navigation under way, before it says the page's
-  process ended. If it can, a covered page whose fresh `hello` had failed shows "The page isn't responding." with
-  Reload instead of reloading in place, and a page whose `ready` was kept during a navigation is shown at that
-  navigation's end (the recovery given back), so the process's end reloads it again instead of the fallback: neither
-  a script's failure nor a navigation's end tells a page's process gone.
+- A script under way as the page's process ends ends after WebView2 said so (`ProcessFailed`), as one that ran
+  (`null`), never as a failure (measured, 2026-12-09, ARM64 VM: 16 ends with the app's `hello` held in the page, the
+  script's end 9 to 75 ms after `ProcessFailed`; `WindowTests`, the page holding the app's hello). So the end is the
+  crash it is: the page reloads in place, and the fallback for a crash at a second end. The macOS app's WebKit fails
+  such scripts before it says the process ended; its model takes them as the crash (`PiWindowModel.swift`). Not
+  measured: whether WebView2 can end a navigation under way before it says the page's process ended. If it can, a page
+  whose `ready` was kept during a navigation is shown at that navigation's end (the recovery given back), so the
+  process's end reloads it again instead of the fallback: a navigation's end does not tell a page's process gone.
 - Shown anyway the bridge is silent, so the page answers nothing about the pointer: the window cannot be dragged from
   the page's top bar until the page's next `hello` (the caption buttons work). Nor is the page laid out as one without
   safe areas (ERNDL-1474, section 5): it keeps the values of its last `hello`, and a resize meanwhile reaches it at its
@@ -233,15 +360,14 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the macOS app follo
   bridge does. The cover's scripts (`PageInert.cs`) use the page's own `MutationObserver`, `matches` and `inert`: a page
   that replaces them can stay inert once shown, or reachable under the cover.
 - Downloads, permission prompts and script dialogs (`alert`, `beforeunload`) are WebView2's own, also while the cover
-  is up: the host bridge's downloads are ERNDL-1204, the permissions ERNDL-1225.
+  is up: downloads are ERNDL-1233, the permissions ERNDL-1225.
 - A page's `requestFullscreen` is not handled: WebView2 fills the window with the element but the window stays as it
-  is (its caption buttons over the page, no full screen). The app's answer to it, as the macOS app's, is ERNDL-1211
-  and ERNDL-1204.
+  is (its caption buttons over the page, no full screen). Out of scope until a view asks for it (ERNDL-1211).
 
 ## How it is built
 
 - `Pi.Core/`: what the app decides without Windows (no Windows dependency): the safe areas (`SafeAreas.cs`), the host
-  bridge's app side (`HostBridge.cs`; the spec is ERNDL-1474, its wire format `apps/p4/plugins/host-bridge/bridge.ts`),
+  bridge's app side (`HostBridge.cs`; the spec is ERNDL-1474, its wire format `apps/p4/plugins/host-bridge/spec/schemas.ts`),
   its calls into one web view through the web view's script runner (`WebViewBridge.cs`: the numbers, the scripts in
   order, the pointer's latest), the pointer as the page hears of it (`PagePointer.cs`), both wired as the model of the
   page needs them (`PageLink.cs`, which the app's web view and the conformance tests share), the window's titlebar as
@@ -256,7 +382,8 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the macOS app follo
   later turn (`ScriptEnd.cs`), work nobody awaits (`Unawaited.cs`), the crash log's line (the error's type, HRESULT and
   place, never its message; `CrashLine.cs`), where a link goes (`PageNavigation.cs`), the channel to the Pi
   (`PiChannel.cs`), its origin (`PiOrigin.cs`), its WebView2 profile's name (`PiProfile.cs`), the page's background
-  colour (`PageBackground.cs`).
+  colour (`PageBackground.cs`), and the updater's state machine (`UpdateState.cs`), its feed (`UpdateFeed.cs`), a
+  bundle's own identity (`BundleManifest.cs`) and four-part versions (`PackageVersion.cs`).
 - `Pi/`: the app. `PiWindow.xaml.cs` is the window: its title bar, the measuring, the caption regions, the cover and the
   keyboard while it is up, the theme it follows from the page, full screen; `CursorWatch.cs` where the cursor is.
   `PageHost.cs` is one web view: it tells the model of the page WebView2's events and does what the model asks, and runs
@@ -267,28 +394,35 @@ How the tests are written (owner, 2026-11-27 and 2026-11-28; the macOS app follo
   logged (`App.End`, also for work nobody awaits: `Unawaited` in Pi.Core, and work queued on the dispatcher:
   `Queued.cs`), `PiDataDirectory.cs` a Pi's data directory by its real path (the key of a Pi on this PC's profile, the
   stand-in's for now), `StandInChannel.cs` the stand-in Pi (its pages: the shared stand-ins, the page and the page with
-  no sign-in, linked into `StandIn/` by `Pi.csproj`), `Assets/Pi.ico` the icon. A crash leaves one line in `crash.log`
+  no sign-in, linked into `StandIn/` by `Pi.csproj`), `AppPackage.cs` the package the app runs from (none
+  unpackaged) and the data folder's name it gives, `Updater.cs` the updater's effects with Windows' package manager,
+  `Assets/Pi.ico` the icon. A crash leaves one line in `crash.log`
   in the app's data folder. A message of the page's that does not fit the bridge is reported to the debug output
   (`Trace`: a debugger or DebugView reads it), a fixed line naming its kind, never the page's text.
 - The icon is p4-mac's logo:
   `magick -background none -density 300 ../p4-mac/App/AppIcon.icon/Assets/pi-logo-on-light.svg -resize 232x232
   -gravity center -extent 256x256 -define icon:auto-resize=256,64,48,40,32,24,20,16 Pi/Assets/Pi.ico`.
-- `Pi.UITests/`: the UI tests, their driver (`PiApp.cs`), their DevTools client (`DevTools.cs`) and the stand-in page
-  as they read it (`StandIn.cs`).
-- `tools/`: the dev loop (`vm`), what `setup` installs in Windows (`guest/`), the UI tests' run in the desktop session,
-  which releases the VM's lock when they end (`ui-test.ps1`), Windows input by hand (`input.ps1`; the UI tests do the
-  same in C#), the DevTools client (`cdp.mjs`) and the measurements (`measure.ps1`: the time to the page shown through
-  UI Automation, the memory once settled, as the macOS app's; and `blank.html`, the blank page `measure` puts in place
-  of the stand-in's page in the published folder).
-- The app's data, WebView2's user data folder among it, is under `%LocalAppData%\Earendil.Pi.Dev\`: a development build
-  never shares an installed app's (`Earendil.Pi`). In it each Pi has a WebView2 profile of its own (owner, 2026-11-28),
-  named from SHA-256 of `p4:<key>`, the key a remote Pi's id (ERNDL-1088), a Pi on this PC's data directory's real path
-  in upper case until its id is readable (the stand-in's folder for now), so no Pi receives another's cookies or reads
-  another's kept sign-in (two Pis on one `127.0.0.1` port at different times share an origin); as the macOS app's
-  website data store per Pi. A directory moved, or first seen through a link or a short name before it existed, gets a
-  new profile (the page's local storage starts empty, the old profile stays on disk); so does every Pi once, when the
-  key becomes its id, and the stand-in once, after a build from before the key was upper case or had the prefix `p4`.
-  Two Pis in a case-sensitive directory (as WSL marks them) whose names differ only in case share a profile. A build
-  from before this kept the stand-in's browser data in WebView2's default profile, which stays on disk unused.
+- `Pi.UITests/`: the UI tests, their driver (`PiApp.cs`), their DevTools client (`DevTools.cs`), the stand-in page
+  as they read it (`StandIn.cs`) and the update tests' channel host (`FeedServer.cs`).
+- `tools/`: the dev loop (`vm`), what `setup` installs in Windows (`guest/`), the UI tests' run in the desktop session
+  (`ui-test.ps1`) and the install of a test package (`install-package.ps1`), each holding the VM's lock while it runs
+  (`lock.ps1`), Windows input by hand (`input.ps1`; the UI tests do the same in C#), the DevTools client (`cdp.mjs`)
+  and the measurements (`measure.ps1`: the time to the page shown through UI Automation, the memory once settled, as
+  the macOS app's; and `blank.html`, the blank page `measure` puts in place of the stand-in's page in the published
+  folder).
+- `Package/`: the MSIX package (above, "The package").
+- The app's data, WebView2's user data folder among it, is under `%LocalAppData%\<name>\`, the name the package's
+  (`AppPackage.cs`), `Earendil.PiDev` for every build today (local builds unpackaged, CI nightly and stable); the later
+  production app's package is `Earendil.Pi` (ERNDL-1085, ERNDL-1219). In it each Pi has a WebView2 profile of its own
+  (owner, 2026-11-28), named from SHA-256 of `p4:<key>`, the key a remote Pi's id (ERNDL-1088), a Pi on this PC's data
+  directory's real path in upper case until its id is readable (the stand-in's folder for now, which is in the
+  installed package's versioned folder: each packaged version opens a new profile for it), so no Pi receives another's
+  cookies or reads another's kept sign-in (two Pis on one `127.0.0.1` port at different times share an origin); as the
+  macOS app's website data store per Pi. A directory moved, or first seen through a link or a short name before it
+  existed, gets a new profile (the page's local storage starts empty, the old profile stays on disk); so does every Pi
+  once, when the key becomes its id, and the stand-in once, after a build from before the key was upper case or had
+  the prefix `p4`. Two Pis in a case-sensitive directory (as WSL marks them) whose names differ only in case share a
+  profile. A build from before this kept the stand-in's browser data in WebView2's default profile, which stays on disk
+  unused.
 - Building needs two project settings found in the spike: `EnableMsixTooling` (without it a published app lacks its
   resources and crashes at start) and `WindowsSdkPackageVersion` 10.0.26100.87 (the default gives trimming warnings).

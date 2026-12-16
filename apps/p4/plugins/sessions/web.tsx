@@ -1,69 +1,111 @@
-// The sessions plugin's web facet (target §5, §8, §20): the agent thing's page entry (its title and icon), the session
-// defaults' (title, icon, their form as the make step and the Settings part: `defaults-form.tsx`), the session workspace
-// kind's title, icon, make form (`session-make.tsx`) and the line its agent thing's Settings shows (`fixedLine`: why it
-// can't be removed or moved), its line in a move's dialog (a moved session works in its new place's folder:
-// `follow-folder.ts`), the plugin's heading in the add dialog, the components of a session row's status mark and of
-// the first-login ask (their tokens, and `markOf`, are `contract.web.ts`'s, `/v1/web`), the coding app's Model and
-// folder settings section (`DefaultsSummary` its line), what "+ New" recommends in a plain workspace (a session), and its
-// texts.
+// The sessions plugin's web facet (target §5, §8, §20).
+// The session kind has no make form here: a new session starts on the coding app's start screen.
 
-import { defineFacet, Plain, Translations } from "@earendil-works/p4/v1";
+import { agentTool, defineFacet, Translations } from "@earendil-works/p4/v1";
 import {
 	ChatBubbleIcon,
-	CodingSettings,
 	Components,
 	componentOf,
 	moveOption,
+	pageHold,
 	pluginTitle,
-	Recommended,
 	SettingsIcon,
 	SmartToyIcon,
 	thingPage,
 	workspacePage,
 } from "@earendil-works/p4/v1/web";
+import { type CardCall, type Label, toolCard } from "@earendil-works/p4/v1/web/transcript";
+import { LocationCommandView, locationCommand } from "./change-location.tsx";
 import { AgentKind, SessionDefaultsKind, SessionWorkspace } from "./contract.ts";
-import { FirstLogin, SessionMark } from "./contract.web.ts";
-import { DefaultsMake, DefaultsSettings } from "./defaults-form.tsx";
-import { DefaultsSummary } from "./defaults-summary.tsx";
+import {
+	FirstLogin,
+	LocationCommand,
+	LocationPicker,
+	MakeDefaultCommand,
+	PlaceDefaultsCommands,
+	PlacePage,
+	SessionLocation,
+	SessionMark,
+	SessionPlaceCommands,
+} from "./contract.web.ts";
+import { DefaultsCommandsView, defaultsCommands, MakeDefaultCommandView } from "./defaults-commands.tsx";
+import { DEFAULTS, DefaultsMake, DefaultsSettings } from "./defaults-form.tsx";
 import { FirstLogin as FirstLoginView } from "./first-login.tsx";
 import { followFolder } from "./follow-folder.ts";
+import { LocationPickerView } from "./location-picker.tsx";
 import { messages } from "./messages.ts";
+import { MoveDialogHold } from "./move-session.tsx";
+import { PlaceCommandsHold, PlacePageView } from "./place-pages.tsx";
 import { sessionsPlugin } from "./plugin.ts";
-import { SessionMake } from "./session-make.tsx";
+import { SessionCommandsHold, SessionPlaceCommandsView, sessionCommands } from "./session-commands.tsx";
+import { SessionLocationView } from "./session-location.tsx";
 import { SessionMarkView } from "./session-mark.tsx";
+import { sessionMentionPage } from "./session-mention-web.ts";
 
 export default defineFacet((_host, self) => {
-	pluginTitle(self, { plugin: sessionsPlugin.name, title: messages.message("plugin"), Icon: ChatBubbleIcon });
-	thingPage(self, AgentKind, { title: messages.message("agentTitle"), Icon: SmartToyIcon, views: [] });
+	pluginTitle(self, { plugin: sessionsPlugin.name, title: messages.message("plugin"), icon: ChatBubbleIcon });
+	thingPage(self, AgentKind, {
+		title: messages.message("agentTitle"),
+		icon: SmartToyIcon,
+		views: [],
+		configuration: true,
+	});
 	thingPage(self, SessionDefaultsKind, {
 		title: messages.message("defaultsTitle"),
-		Icon: SettingsIcon,
+		icon: SettingsIcon,
 		views: [],
-		Make: DefaultsMake,
-		Settings: DefaultsSettings,
+		configuration: true,
+		make: { component: DefaultsMake },
+		settings: { component: DefaultsSettings, read: DEFAULTS },
+		hiddenLine: messages.message("defaultsHidden"),
 	});
 	workspacePage(self, SessionWorkspace, {
 		title: messages.message("sessionTitle"),
-		Icon: ChatBubbleIcon,
+		icon: ChatBubbleIcon,
 		fixedLine: messages.message("fixedLine"),
-		Make: SessionMake,
+		// Coding tools, instructions, a model provider work in a session too, but belong on the places above it.
+		configuration: "folded",
 	});
-	self.contribute(Components, [componentOf(SessionMark, SessionMarkView), componentOf(FirstLogin, FirstLoginView)]);
-	moveOption(self, followFolder);
-	// The coding app's settings: what new sessions at a place start with, at every level.
-	self.contribute(CodingSettings, [
-		{
-			id: sessionsPlugin.id("defaults"),
-			title: messages.message("modelAndFolder"),
-			description: messages.message("modelAndFolderLine"),
-			order: 10,
-			levels: ["root", "place", "session"],
-			type: "kind",
-			kind: SessionDefaultsKind,
-			Summary: DefaultsSummary,
-		},
+	self.contribute(Components, [
+		componentOf(SessionMark, SessionMarkView),
+		componentOf(FirstLogin, FirstLoginView),
+		componentOf(LocationPicker, LocationPickerView),
+		componentOf(SessionLocation, SessionLocationView),
+		componentOf(SessionPlaceCommands, SessionPlaceCommandsView),
+		componentOf(PlacePage, PlacePageView),
+		componentOf(MakeDefaultCommand, MakeDefaultCommandView),
+		componentOf(LocationCommand, LocationCommandView),
+		componentOf(PlaceDefaultsCommands, DefaultsCommandsView),
 	]);
-	// A Pi session, first in a plain workspace.
-	self.contribute(Recommended, [{ place: Plain, kinds: [SessionWorkspace] }]);
+	moveOption(self, followFolder);
+	sessionCommands(self);
+	defaultsCommands(self);
+	locationCommand(self);
+	sessionMentionPage(self);
+	pageHold(self, SessionCommandsHold);
+	pageHold(self, PlaceCommandsHold);
+	pageHold(self, MoveDialogHold);
+	// The agents' edit of their session: a move says the folder, any other edit what it changed.
+	toolCard(self, agentTool(SessionWorkspace.name, "edit"), {
+		describe: (call) => editLabel(call),
+		summary: (count) => ({ message: messages.message("cardEditedTimes", count), count }),
+	});
 	self.contribute(Translations, messages.translations);
 });
+
+/** The edit's card label: a move's folder, else the fields it changes. */
+function editLabel(call: CardCall): Label {
+	const done = call.status === "done";
+	// A model's arguments: a trust boundary.
+	const args = call.args.kind === "object" ? call.args.value : {};
+	const location = args.location;
+	const folder =
+		typeof location === "object" && location !== null && !Array.isArray(location) ? location.folder : null;
+	if (typeof folder === "string")
+		return { kind: "file", verb: messages.message(done ? "cardMoved" : "cardMoving"), object: folder };
+	return {
+		kind: "edit",
+		verb: messages.message(done ? "cardEdited" : "cardEditing"),
+		object: Object.keys(args).join(", "),
+	};
+}

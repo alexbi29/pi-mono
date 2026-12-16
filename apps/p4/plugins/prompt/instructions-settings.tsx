@@ -1,70 +1,136 @@
-// The instructions kind's Settings part: the text, shown to a reader (Read), changed and saved with Save by a caller
-// with Edit unless the host shows the part read-only (the one-per-place section of the generic Settings shows the
-// ones from above read-only; elsewhere Edit decides). The form shows the live text until the person edits
-// it, and follows it again once their edit is saved. One column, desktop and phone alike.
+// The instructions kind's Settings part: the text as one row, opening its editor in a sheet for a caller with Edit.
+// The editor saves as the person types, on blur and on close: no Save. Saves go one at a time in one queue per thing
+// that outlives the editor (`instructions-saves.ts`), so the text last typed lands last, also across a close and a
+// reopen. "Saved" shows only once the store holds the text the field shows.
 
-import { Button, Field, Stack, Text, TextArea } from "@earendil-works/elanor-react";
-import { type WithTicks, withTicks } from "@earendil-works/p4/v1";
-import { type ThingSettingsProps, useAction, useMessages, useWatch } from "@earendil-works/p4/v1/web";
-import { useState } from "react";
-import type { InstructionsKind } from "./contract.ts";
+import { Field, Stack, Text, TextArea } from "@earendil-works/elanor-react";
+import {
+	type Access,
+	ErrorLine,
+	RowList,
+	SheetFrame,
+	TextRow,
+	type ThingSettingsProps,
+	useAction,
+	useMessages,
+	useSheet,
+	useWatch,
+} from "@earendil-works/p4/v1/web";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import type { InstructionsId, InstructionsKind } from "./contract.ts";
 import styles from "./instructions.module.css";
+import { askSave, useSaves } from "./instructions-saves.ts";
 import { messages } from "./messages.ts";
 
-/** The Settings part: the text, a form with Save for Edit where the part isn't read-only. */
-export function InstructionsSettings({ thing, ref, readOnly }: ThingSettingsProps<typeof InstructionsKind>) {
+/** How long (ms) after the last keystroke the editor saves. */
+const SAVE_AFTER = 800;
+
+/** The editor's sheet. */
+const EDITOR = "instructions";
+
+/** The Settings part: the text's row, its editor (see the file's head). */
+export function InstructionsSettings({ thing, held, readOnly }: ThingSettingsProps<typeof InstructionsKind>) {
 	// `undefined` without Read (Edit gives it).
-	const text = useWatch(withTicks(ref, "read")?.text);
-	const edit = readOnly ? undefined : withTicks(ref, "edit");
+	const text = useWatch(held.can.read?.text);
+	const edit = readOnly ? undefined : held.can.edit;
 	const { t } = useMessages(messages);
+	const sheet = useSheet();
+	const [saves] = useSaves(thing);
+	// Opened by itself once: closed again, it stays closed.
+	const opened = useRef(false);
+	const empty = text === "" && edit !== undefined;
+	useEffect(() => {
+		if (!empty || opened.current) return;
+		opened.current = true;
+		sheet.open(EDITOR);
+	}, [empty, sheet]);
 	if (text === undefined) return null;
-	if (edit === undefined)
-		return (
-			<Text className={styles.text} data-instructions-text>
-				{text === "" ? t("empty") : text}
-			</Text>
-		);
-	// Keyed by the thing: a host that shows another thing in the same place gets a new form, never this one's draft.
-	return <InstructionsForm key={thing} set={edit.set} text={text} />;
+	return (
+		<>
+			<RowList>
+				<TextRow
+					data={{ "data-instructions-text": "" }}
+					empty={t("empty")}
+					onChoose={() => sheet.open(EDITOR)}
+					text={text}
+				/>
+			</RowList>
+			{sheet.isOpen(EDITOR) ? null : <ErrorLine text={saves?.error} />}
+			{sheet.isOpen(EDITOR) ? (
+				<SheetFrame onClose={sheet.close} title={t("text")}>
+					{edit === undefined ? (
+						<Text className={styles.text}>{text === "" ? t("empty") : text}</Text>
+					) : (
+						<Editor edit={edit} text={text} thing={thing} />
+					)}
+				</SheetFrame>
+			) : null}
+		</>
+	);
 }
 
-/** The form over the live `text`; Save writes the person's edit with `set`. */
-function InstructionsForm({
+/** The editor over the live `text`, saving the draft through `edit` in thing `thing`'s queue (see the file's head). */
+function Editor({
+	thing,
 	text,
-	set,
+	edit,
 }: {
+	readonly thing: InstructionsId;
 	readonly text: string;
-	readonly set: WithTicks<typeof InstructionsKind.contract, ["edit"]>["set"];
+	readonly edit: Access<typeof InstructionsKind.contract, "edit">;
 }) {
 	const { t } = useMessages(messages);
-	const action = useAction();
-	// The person's edit; `undefined` while untouched (the live text shows).
-	const [edited, setEdited] = useState<string | undefined>(undefined);
-	const shown = edited ?? text;
+	const action = useAction(edit);
+	const [saves, queue] = useSaves(thing);
+	// While an earlier opening's text isn't stored (a save out, or refused), that text: the person's last, not the
+	// store's.
+	const [draft, setDraft] = useState(() =>
+		saves !== undefined && (saves.out || saves.error !== undefined) ? saves.want : text,
+	);
+	// The saves landed before this opening: "Saved" once one more has.
+	const [landedBefore] = useState(() => saves?.landed ?? 0);
+	// The draft as last typed (set where it is typed): what the next save asks for.
+	const latest = useRef(draft);
+	const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const save = () => {
-		action.run(async (ctx) => {
-			await set({ text: shown }, ctx);
-			// Saved: the form follows the live text again.
-			setEdited(undefined);
-		});
+		clearTimeout(timer.current);
+		askSave(queue, latest.current, text, (next) => action.run((ctx) => edit.set({ text: next }, ctx)));
 	};
+	// Leaving (the sheet closed, the page moved on): what was typed since the last save joins the queue.
+	const leave = useEffectEvent(save);
+	useEffect(() => () => leave(), []);
+	const saving = saves?.out === true;
+	// Saved: the store holds what the field shows, by a save of this opening.
+	const saved =
+		!saving &&
+		saves !== undefined &&
+		saves.landed > landedBefore &&
+		saves.error === undefined &&
+		saves.stored === draft;
 	return (
 		<Stack gap="xSmall">
 			<Field.Root className={styles.field}>
-				<Field.Label>{t("text")}</Field.Label>
+				<Field.Label>
+					{t("text")}
+					<span className={styles.saving} data-instructions-saving={saving ? "saving" : saved ? "saved" : ""}>
+						{saving ? t("saving") : saved ? t("saved") : ""}
+					</span>
+				</Field.Label>
 				<TextArea
-					data-instructions-text
-					onValueChange={(value: string) => setEdited(value)}
-					rows={8}
-					value={shown}
+					autoFocus
+					data-instructions-editor=""
+					onBlur={save}
+					onValueChange={(value: string) => {
+						setDraft(value);
+						latest.current = value;
+						clearTimeout(timer.current);
+						timer.current = setTimeout(save, SAVE_AFTER);
+					}}
+					rows={10}
+					value={draft}
 				/>
 			</Field.Root>
-			<div>
-				<Button data-instructions-save disabled={shown === text || action.pending} onClick={save}>
-					{t("save")}
-				</Button>
-			</div>
-			{action.error === undefined ? null : <Text role="alert">{action.error}</Text>}
+			<ErrorLine text={saves?.error} />
 		</Stack>
 	);
 }

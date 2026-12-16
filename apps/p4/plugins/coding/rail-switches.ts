@@ -1,26 +1,18 @@
-// The rail's two switches (target §20, "The rail"): the tree shown ("Show places", on at first) and its things
-// ("Places" / "Places and things", off at first), per person on this device, one browser-storage record kept as the
-// pane grid keeps a host's arrangement (`useStoredGrid`: per person, quota handling, no store of its own). They move
-// into the person's `p4.coding.sidebar` preference with ERNDL-1283.
+// The rail's things switch (target §20, "The rail"): whether the tree shows each level's things too (off at first).
+// Kept per person on this device, in a stored page slot.
 
-import { useStoredGrid } from "@earendil-works/p4/v1/web";
+import { bool, obj } from "@earendil-works/p4/v1";
+import { usePageSlot } from "@earendil-works/p4/v1/web";
 import type { RailSwitches } from "./rail-model.ts";
+import { codingWeb } from "./web-plugin.ts";
 
-/** The record's key among the person's stored arrangements on this device. */
-const KEY = "p4.coding.sidebar";
+/** The person's switch on this device. */
+const Switches = codingWeb.pageSlot<RailSwitches>("sidebar", {
+	initial: { showThings: false },
+	stored: { version: 1, schema: obj({ showThings: bool() }) },
+});
 
-/** The switches before the person turned any. */
-const INITIAL: RailSwitches = { showTree: true, showThings: false };
-
-/** The person's switches on this device, and their change. */
+/** The person's switch on this device, and its change. */
 export function useRailSwitches(): readonly [RailSwitches, (switches: RailSwitches) => void] {
-	const [switches, set] = useStoredGrid(KEY, { parse: parseSwitches, initial: INITIAL });
-	return [switches, set];
-}
-
-/** A stored record read back (a trust boundary: storage holds whatever any version wrote); `undefined`: not one. */
-export function parseSwitches(value: unknown): RailSwitches | undefined {
-	if (typeof value !== "object" || value === null) return undefined;
-	const { showTree, showThings } = value as Record<string, unknown>;
-	return typeof showTree === "boolean" && typeof showThings === "boolean" ? { showTree, showThings } : undefined;
+	return usePageSlot(Switches);
 }

@@ -93,6 +93,28 @@ describe("buildSystemPrompt", () => {
 			expect(customPrompt.startsWith("You are Exact.\n\n<context_usage>\n")).toBe(true);
 		});
 
+		test("names the model before the working directory, also with a custom prompt", () => {
+			const model = { id: "qwen/qwen4-35b-a3b", name: "Qwen4 35B A3B", provider: "openrouter" };
+			const prompt = buildSystemPrompt({ cwd: "/tmp", model, selectedTools: [], contextFiles: [], skills: [] });
+			expect(prompt).toContain(
+				"<model>\nYou are powered by the model Qwen4 35B A3B (id: qwen/qwen4-35b-a3b, provider: openrouter).\n</model>\n\n<cwd>",
+			);
+
+			const custom = buildSystemPrompt({
+				customPrompt: "You are Exact.",
+				cwd: "/tmp",
+				model: { ...model, name: model.id },
+			});
+			// Fork: the context_usage rule sits between the custom prompt and the model section.
+			expect(custom.startsWith("You are Exact.\n\n<context_usage>\n")).toBe(true);
+			expect(
+				custom.endsWith(
+					"</context_usage>\n\n<model>\nYou are powered by the model qwen/qwen4-35b-a3b (provider: openrouter).\n</model>\n\n<cwd>\n/tmp\n</cwd>",
+				),
+			).toBe(true);
+			expect(buildSystemPrompt({ cwd: "/tmp" })).not.toContain("<model>");
+		});
+
 		test("preserves an exact forced prompt without sections", () => {
 			expect(buildSystemPrompt({ forceSystemPrompt: "exact", cwd: "/tmp" })).toBe("exact");
 		});

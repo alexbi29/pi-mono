@@ -5,8 +5,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { byRank, rankLabel } from "@earendil-works/p4/v1/web";
-import { topItems } from "../rank.ts";
+import { byRank, rankLabel, topItems } from "../rank.ts";
 
 describe("rankLabel", () => {
 	it("orders exact, prefix, word start, substring, in order, none", () => {
@@ -39,6 +38,14 @@ describe("rankLabel", () => {
 		assert.equal(rankLabel("😀", "a😀b"), 50);
 		assert.equal(rankLabel("😀b", "a😀xb"), 15, "its three units over a span of four");
 		assert.equal(rankLabel("ab", "a😀b"), 10, "two units over a span of four");
+	});
+});
+
+// Astra, ERNDL-710 path completion review: at `@./pi` the agent matched the path's last name and came first.
+describe("a path-shaped query", () => {
+	it("matches only labels that are paths", () => {
+		assert.equal(rankLabel("./pi", "pi"), 0, "a name is no step of a path");
+		assert.ok(rankLabel("src/ap", "src/app.ts") > 0);
 	});
 });
 

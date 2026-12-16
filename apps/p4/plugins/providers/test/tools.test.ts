@@ -1,18 +1,19 @@
-// The models tool (`tools.ts`): `p4__providers__model_provider__models` answers `SessionModels.list` for the session's
+// The models tool (`tools.ts`): `pi__providers__model_provider__models` answers `SessionModels.list` for the session's
 // worker, as structured output (the rows) and as text, filtered by its query; replay-safe; refused while the session's
 // models aren't held.
 
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, withCancel } from "@earendil-works/p4/v1";
-import { type SessionObjects, withChordHost } from "@earendil-works/p4/v1/worker";
-import { within } from "../../../test/until.ts";
+import { within } from "@earendil-works/p4/v1/testing";
+import { withChordHost } from "@earendil-works/p4/v1/worker";
+import type { SessionObjects } from "@earendil-works/p4/v1/worker/harness";
 import { BUILT_IN_MODEL_PROVIDERS } from "../contract.ts";
 import { ModelsInUse } from "../models-in-use.ts";
 import { modelsTool } from "../tools.ts";
 import { type ProvidersServer, providersServer } from "./server-world.ts";
 
-const Anthropic = BUILT_IN_MODEL_PROVIDERS.find(({ name }) => name === "p4.providers.anthropic")!;
+const Anthropic = BUILT_IN_MODEL_PROVIDERS.find(({ name }) => name === "pi.providers.anthropic")!;
 
 let s: ProvidersServer;
 
@@ -34,9 +35,11 @@ describe("the models tool", () => {
 		const inUse = new ModelsInUse(
 			() => null,
 			() => undefined,
+			// No warming: no request remembered, every one dispatched.
+			{ sent: () => {}, dispatchable: () => true },
 		);
 		const tool = modelsTool(inUse);
-		assert.equal(tool.name, "p4__providers__model_provider__models");
+		assert.equal(tool.name, "pi__providers__model_provider__models");
 		assert.equal(tool.replay, "safe");
 		await assert.rejects(run(tool, {}), /still loading/);
 		// Only `here.info`'s workspace is read (the session's); `hold` holds on the test host, as the server.

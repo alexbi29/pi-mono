@@ -2,27 +2,18 @@
 // tools' turn: a code-mode script adding Eggs and Coffee to the notebook, waiting at the gate between them), the
 // `walk__wait` tool, and `Walk`, through which the test sends to the main conversation.
 
-import { allow, constant, defineFacet, deny, type NotebookId, obj, type PersonId, until } from "@earendil-works/p4/v1";
-import {
-	chord,
-	defineExtension,
-	defineTool,
-	fauxAssistantMessage,
-	fauxProvider,
-	fauxToolCall,
-	HarnessPlugins,
-	type Provider,
-	SessionHarness,
-	thingHarness,
-} from "@earendil-works/p4/v1/worker";
+import { allow, constant, defineFacet, deny, obj, type PersonId, type Provider, until } from "@earendil-works/p4/v1";
+import type { NotebookId } from "@earendil-works/p4/v1/notes";
+import { chord, defineExtension, fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/p4/v1/worker";
+import { defineTool, HarnessPlugins, SessionHarness, thingHarness } from "@earendil-works/p4/v1/worker/harness";
 import { Walk, WalkGate, WalkProvider } from "./contract.ts";
 
 /** The notes tools' script for notebook `notebook`, waiting at the gate between its two writes. */
 const script = (notebook: NotebookId) =>
 	[
-		`await tools.p4__notes__notes__add({ notebook: ${JSON.stringify(notebook)}, text: "Eggs" });`,
+		`await tools.pi__notes__notes__add({ notebook: ${JSON.stringify(notebook)}, text: "Eggs" });`,
 		"await tools.walk__wait({});",
-		`await tools.p4__notes__notes__add({ notebook: ${JSON.stringify(notebook)}, text: "Coffee" });`,
+		`await tools.pi__notes__notes__add({ notebook: ${JSON.stringify(notebook)}, text: "Coffee" });`,
 	].join("\n");
 
 /** The notebook the next send names (the script is the provider's next answer, asked only after a send). */
@@ -103,7 +94,7 @@ export default defineFacet((host, self) => {
 					const harness = (await until(harnesses, (value) => value !== undefined, ctx))!;
 					return (await (await harness.durable.root(ctx)).agent(ctx)).extensions
 						.flatMap(({ tools }) => (tools ?? []).map(({ name }) => name))
-						.filter((name) => name.startsWith("p4__notes__notes__"))
+						.filter((name) => name.startsWith("pi__notes__notes__"))
 						.sort();
 				},
 			};

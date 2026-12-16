@@ -3,11 +3,12 @@
 // sign-in and no other's, also of another device of the same person, and also after the sign-in plugin reloaded since
 // the link opened (the base keeps the link table); the page and its scripts load signed out, and a request carrying
 // only a cookie is anonymous (no sign-in rides in a cookie).
+// p4-test: heavy (launches a copy of p4 or applies with builds: a few at once, scripts/test-plan.ts)
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { BACKGROUND_CONTEXT as context, createHost, type P4Principal, webSocketLink } from "@earendil-works/p4/v1";
 import { ids, person, testServer } from "@earendil-works/p4/v1/testing";
-import { kindE2E } from "../../things/test/kind-e2e.ts";
+import { kindE2E } from "../../../test/things/kind-e2e.ts";
 import { SignIns } from "../contract.server.ts";
 
 /**
@@ -46,8 +47,8 @@ describe("a sign-in's links", () => {
 			}, context);
 			const refused = await linkAt(server.port, ["p4"]);
 			assert.notEqual(refused.readyState, WebSocket.OPEN, "no token: refused");
-			const first = await linkAt(server.port, ["p4", `p4.token.${laptop.token}`]);
-			const second = await linkAt(server.port, ["p4", `p4.token.${phone.token}`]);
+			const first = await linkAt(server.port, ["p4", `pi.token.${laptop.token}`]);
+			const second = await linkAt(server.port, ["p4", `pi.token.${phone.token}`]);
 			assert.equal(first.readyState, WebSocket.OPEN);
 			assert.equal(first.protocol, "p4", "the token is never echoed");
 			await server.host.root(
@@ -65,7 +66,7 @@ describe("a sign-in's links", () => {
 		"closes a sign-in's open link on its revoke also after the sign-in plugin reloaded since it opened",
 		BUILDS,
 		async () => {
-			const e = await kindE2E(context);
+			const e = await kindE2E(["sign-in"], context);
 			try {
 				const ada = await e.person("Ada");
 				const issued = await e.t.host.root(
@@ -83,7 +84,7 @@ describe("a sign-in's links", () => {
 						),
 					context,
 				);
-				const link = await linkAt(e.t.port, ["p4", `p4.token.${issued.token}`]);
+				const link = await linkAt(e.t.port, ["p4", `pi.token.${issued.token}`]);
 				assert.equal(link.readyState, WebSocket.OPEN);
 				// A client on the link answers the heartbeat, as a page's does: a silent link closes after 30 s, and the
 				// reload below takes longer than that on a loaded machine.
@@ -96,7 +97,7 @@ describe("a sign-in's links", () => {
 				assert.ok(
 					server?.kind === "reloaded" &&
 						server.report.objects.some(
-							({ object, kind }) => object === "p4.sign-in.sign-ins" && kind === "restarted",
+							({ object, kind }) => object === "pi.sign-in.sign-ins" && kind === "restarted",
 						),
 					JSON.stringify(server),
 				);
