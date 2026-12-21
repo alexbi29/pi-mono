@@ -133,6 +133,7 @@ describe("createAgentSession client identity", () => {
 		expect(options?.identity).toEqual({
 			userAgent: "detailed",
 			version: VERSION,
+			client: "pi-coding-agent",
 			attribution: null,
 		});
 		expect(getAttributionHeaders(model, options?.identity)).toEqual({});
