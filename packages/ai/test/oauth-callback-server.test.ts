@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { createServer, type Server } from "node:http";
+import { createServer, get, type Server } from "node:http";
 import { createConnection } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { startOAuthCallbackServer, waitForCallbackOrManualInput } from "../src/auth/oauth/callback-server.ts";
@@ -192,7 +192,11 @@ describe.sequential("OAuth callback server", () => {
 			expect(await Promise.race([closed, timeout])).toBe("closed");
 
 			const second = await start<string>({ port, state: "state-2" });
-			await nativeFetch(callbackUrl(second.redirectUri, { code: "second", state: "state-2" }));
+			// Not fetch: its pool may still hold the first server's closed connection and send this request on it.
+			const request = get(callbackUrl(second.redirectUri, { code: "second", state: "state-2" }), { agent: false });
+			const [secondResponse] = await once(request, "response");
+			secondResponse.resume();
+			expect(secondResponse.statusCode).toBe(200);
 			await expect(second.wait()).resolves.toBe("completed:second");
 		} finally {
 			spare.destroy();
