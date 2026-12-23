@@ -6,6 +6,8 @@
  * sleep-polling loops for conditions that take longer than ~10s (builds,
  * deployments, server readiness, file arrival).
  *
+ * Active monitors are listed under the editor until they are stopped.
+ *
  * Tools:
  *   monitor         register a periodic check; returns immediately
  *   monitor_status  list active monitors and their last result
@@ -15,7 +17,9 @@
 import { exec } from "node:child_process";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { stripVTControlCharacters } from "node:util";
+import type { ExtensionAPI, ExtensionUIContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 const MIN_INTERVAL_SECONDS = 10;
@@ -36,6 +40,7 @@ interface Monitor {
 	status: MonitorStatus;
 	lastOutput: string;
 	lastError?: string;
+	startedAt: number;
 	lastRunAt?: number;
 	running: boolean;
 	timer: NodeJS.Timeout;
@@ -101,13 +106,9 @@ function maybeNotify(monitor: Monitor, previous: MonitorStatus): void {
 	const type = monitor.status === "fail" || monitor.status === "timeout" ? "warning" : "info";
 	try {
 		if (notifyFn) notifyFn(`${monitor.task} → ${monitor.status}${suffix}`, type);
-	} catch {
-		// never throw from the timer callback
-	}
-	// Headless runs have no UI: the log line is the only visible trail.
-	try {
-		// eslint-disable-next-line no-console
-		console.log(`[monitor:${monitor.id}] ${monitor.task} → ${monitor.status}${suffix}`);
+		// Headless runs have no UI: the log line is the only visible trail.
+		// With a UI it would be printed over the editor.
+		else console.log(`[monitor:${monitor.id}] ${monitor.task} → ${monitor.status}${suffix}`);
 	} catch {
 		// never throw from the timer callback
 	}
@@ -152,6 +153,61 @@ function appendLogMonitor(cwd: string, monitor: Monitor): void {
 		lastOutput: monitor.lastOutput,
 		lastError: monitor.lastError,
 	});
+}
+
+/** List the active monitors under the editor, one row each; without any, the list goes away. */
+function showMonitors(ui: ExtensionUIContext): void {
+	if (monitors.size === 0) {
+		ui.setWidget("monitors", undefined);
+		return;
+	}
+	ui.setWidget(
+		"monitors",
+		(tui, theme) => {
+			// Advances the elapsed time and picks up new check results.
+			const ticker = setInterval(() => tui.requestRender(), 1000);
+			return {
+				render: (width) => Array.from(monitors.values(), (monitor) => renderRow(monitor, width, theme)),
+				invalidate: () => {},
+				dispose: () => clearInterval(ticker),
+			};
+		},
+		{ placement: "belowEditor" },
+	);
+}
+
+/** "monitor  deploy finished on epyc      waiting — 3 of 5 pods ready  4m 12s" */
+function renderRow(monitor: Monitor, width: number, theme: Theme): string {
+	const [state, color] = describeState(monitor);
+	const output = truncateToWidth(plainLine(monitor.lastOutput.split("\n")[0] ?? ""), Math.floor(width / 3), "…");
+	const right = [
+		theme.fg(color, state) + (output ? theme.fg("dim", ` — ${output}`) : ""),
+		theme.fg("mdLink", formatElapsed(Date.now() - monitor.startedAt)),
+	].join("  ");
+	const taskWidth = Math.max(0, width - visibleWidth(right) - 2);
+	const left = truncateToWidth(`monitor  ${theme.fg("muted", plainLine(monitor.task))}`, taskWidth, "…", true);
+	return truncateToWidth(`${left}  ${right}`, width);
+}
+
+/** A failing check usually means that the condition does not hold yet, unless the monitor watches for failure. */
+function describeState(monitor: Monitor): [state: string, color: ThemeColor] {
+	if (monitor.status === "success") return ["success", "success"];
+	if (monitor.status === "timeout") return ["timeout", "warning"];
+	if (monitor.status === "fail" && monitor.notifyOn === "fail") return ["fail", "error"];
+	return ["waiting", "accent"];
+}
+
+/** The text without colors and other control characters, which would break the row. */
+function plainLine(text: string): string {
+	return stripVTControlCharacters(text).replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").trim();
+}
+
+/** 42s, 1m 20s, 1h 46m */
+function formatElapsed(ms: number): string {
+	const seconds = Math.floor(ms / 1000);
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 1) return `${seconds}s`;
+	return minutes < 60 ? `${minutes}m ${seconds % 60}s` : `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
 export default function (pi: ExtensionAPI) {
@@ -218,9 +274,7 @@ export default function (pi: ExtensionAPI) {
 			// Capture eagerly: ctx becomes stale after session teardown, but the
 			// background timers keep running until session_shutdown clears them.
 			const cwd = ctx.cwd;
-			notifyFn = (message, type) => {
-				if (ctx.hasUI) ctx.ui.notify(message, type);
-			};
+			notifyFn = ctx.hasUI ? (message, type) => ctx.ui.notify(message, type) : undefined;
 			if (shutdown) shutdown = false;
 			if (monitors.size >= MAX_MONITORS) {
 				return {
@@ -246,6 +300,7 @@ export default function (pi: ExtensionAPI) {
 				report: params.report ?? true,
 				status: "pending",
 				lastOutput: "",
+				startedAt: Date.now(),
 				running: false,
 				timer: setInterval(() => runCheck(monitor, cwd), intervalSeconds * 1000),
 			};
@@ -253,6 +308,7 @@ export default function (pi: ExtensionAPI) {
 			// First check runs soon, not immediately, so the agent can finish its turn.
 			setTimeout(() => runCheck(monitor, cwd), 3000);
 			appendLogMonitor(cwd, monitor);
+			showMonitors(ctx.ui);
 			return {
 				content: [
 					{
@@ -277,7 +333,7 @@ export default function (pi: ExtensionAPI) {
 		label: "monitor_status",
 		description: "List active background monitors with their latest status and output.",
 		parameters: Type.Object({}),
-		async execute(_id, _params, _signal, _onUpdate, _ctx) {
+		async execute(_id, _params, _signal, _onUpdate, ctx) {
 			const entries = Array.from(monitors.values()).map((m) => ({
 				monitorId: m.id,
 				task: m.task,
@@ -289,8 +345,7 @@ export default function (pi: ExtensionAPI) {
 				lastOutput: m.lastOutput.slice(0, 500),
 				running: m.running,
 			}));
-			// eslint-disable-next-line no-console
-			console.log(`[monitor] ${entries.length} active`);
+			if (!ctx.hasUI) console.log(`[monitor] ${entries.length} active`);
 			return {
 				content: [
 					{
@@ -330,6 +385,7 @@ export default function (pi: ExtensionAPI) {
 				}
 			}
 			if (stoppedIds.length > 0) {
+				showMonitors(ctx.ui);
 				appendLog(ctx.cwd, {
 					id: "batch",
 					task: `stopped: ${stoppedIds.join(", ")}`,
