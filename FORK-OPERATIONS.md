@@ -15,6 +15,8 @@ is the entry point.
   (`Took 1m 16s • 6:45 PM • 5.7 tok/s • out/in/cache/total`).
 - Live output rate in the footer while streaming.
 - Compact tool call blocks (no blank lines around them).
+- Console and stderr output printed while the TUI runs, such as an extension's `console.error`, is
+  shown in the chat as a warning instead of being printed into the input.
 - Authoritative fork release detection: `pi update` reads the fork's GitHub releases API
   instead of pi.dev, and installs the release tarball (see below).
 - No telemetry: `@earendil-works/pi-telemetry` is not a dependency of `pi-ai` and is not
@@ -52,6 +54,9 @@ Fork-only source files (keep patch surface small):
 - `packages/coding-agent/src/config.ts` - `{installSpec}` in a configured self-update command is
   the plan's tarball URL (one line in `makeConfiguredSelfUpdateCommand`)
 - `packages/coding-agent/test/version-check.test.ts` - tests for the above
+- `packages/coding-agent/src/modes/interactive/console-capture.ts` and
+  `components/console-output.ts` there - console output in the chat; `interactive-mode.ts` only
+  creates the capturing terminal and adds the output to the chat
 - `packages/coding-agent/package.json` - `bundledDependencies` (fork metadata, see below)
 - `packages/ai/src/telemetry-contract.ts` - vendored inert telemetry contract (see above)
 - `scripts/fork-pack-closure.mjs` - runner dependency closure staging (see below)

@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Fixed `console.*` and stderr output of extensions and libraries, such as `[pi-subagents] Skipping ...`, being printed into the input in interactive mode, where it stayed until the next keypress. It is now shown in the chat as a warning. Redirected stderr (`pi 2>errors.log`) still goes to the file.
+
 ## [1.11.0] - 2026-12-21
 
 ### New Features

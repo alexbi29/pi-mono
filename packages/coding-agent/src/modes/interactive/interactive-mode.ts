@@ -158,6 +158,7 @@ import { BashExecutionComponent } from "./components/bash-execution.ts";
 import { BranchSummaryMessageComponent } from "./components/branch-summary-message.ts";
 import { CompactedHistoryNoticeComponent } from "./components/compacted-history-notice.ts";
 import { CompactionSummaryMessageComponent } from "./components/compaction-summary-message.ts";
+import { ConsoleOutputComponent } from "./components/console-output.ts";
 import { CustomEditor } from "./components/custom-editor.ts";
 import { CustomEntryComponent } from "./components/custom-entry.ts";
 import { CustomMessageComponent } from "./components/custom-message.ts";
@@ -201,6 +202,7 @@ import { TreeSelectorComponent } from "./components/tree-selector.ts";
 import { TrustSelectorComponent } from "./components/trust-selector.ts";
 import { UserMessageComponent } from "./components/user-message.ts";
 import { UserMessageSelectorComponent } from "./components/user-message-selector.ts";
+import { ConsoleCapturingTerminal } from "./console-capture.ts";
 import { editInExternalEditor, stopForExternalEditor } from "./external-editor.ts";
 import { refreshModelCatalogs } from "./model-catalog-refresh.ts";
 import { getModelSearchPenalty, getModelSearchText } from "./model-search.ts";
@@ -780,7 +782,7 @@ export class InteractiveMode {
 			tuiMode,
 			showHardwareCursor: this.settingsManager.getShowHardwareCursor(),
 			logDirectory: getAgentDir(),
-			terminal: options.terminal,
+			terminal: options.terminal ?? new ConsoleCapturingTerminal((output) => this.showConsoleOutput(output)),
 			onRightClickPaste: this.onRightClickPaste,
 			fullscreenCopyOnSelect: this.settingsManager.getFullscreenCopyOnSelect(),
 			fullscreenWheelScrollLines: this.settingsManager.getFullscreenWheelScrollLines(),
@@ -5118,6 +5120,18 @@ export class InteractiveMode {
 	showWarning(warningMessage: string): void {
 		this.chatContainer.addChild(new Spacer(1));
 		this.chatContainer.addChild(new ThemedText(() => theme.fg("warning", `Warning: ${warningMessage}`), 1, 0));
+		this.ui.requestRender();
+	}
+
+	/** Show console or stderr output that would otherwise be printed over the UI. Back-to-back output shares a warning. */
+	private showConsoleOutput(output: string): void {
+		const last = this.chatContainer.children.at(-1);
+		if (last instanceof ConsoleOutputComponent) {
+			if (!last.append(output)) return;
+		} else {
+			this.chatContainer.addChild(new Spacer(1));
+			this.chatContainer.addChild(new ConsoleOutputComponent(output));
+		}
 		this.ui.requestRender();
 	}
 

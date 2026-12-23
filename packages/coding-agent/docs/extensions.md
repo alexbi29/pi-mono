@@ -3294,6 +3294,7 @@ const highlighted = highlightCode(code, lang);
 ## Error Handling
 
 - Extension errors are logged, agent continues
+- In interactive mode, `console.*` and stderr output is shown in the chat as a warning, since printing it would damage the UI. Use `ctx.ui.notify()` for messages to the user, and `process.stdout.write()` to send escape sequences to the terminal
 - `tool_call` errors block the tool (fail-safe)
 - `user_bash` errors block the command instead of falling through to local execution
 - Tool `execute` errors are signaled by throwing or by returning `isError: true`; a thrown error is caught, reported to the LLM as an error result, and execution continues

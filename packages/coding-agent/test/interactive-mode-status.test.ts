@@ -119,6 +119,59 @@ describe("InteractiveMode.showStatus", () => {
 	});
 });
 
+describe("InteractiveMode.showConsoleOutput", () => {
+	beforeAll(() => {
+		initTheme("dark");
+	});
+
+	function createContext() {
+		const fakeThis: any = { chatContainer: new Container(), ui: { requestRender: vi.fn() } };
+		const show = (output: string) => (InteractiveMode as any).prototype.showConsoleOutput.call(fakeThis, output);
+		return { chat: fakeThis.chatContainer as Container, requestRender: fakeThis.ui.requestRender, show };
+	}
+
+	test("shows back-to-back output as one warning", () => {
+		const { chat, show } = createContext();
+
+		show("[a] first");
+		show("[b] second");
+
+		expect(normalizeRenderedOutput(chat)).toBe("Warning: [a] first\n [b] second");
+	});
+
+	test("starts a new warning after other chat content", () => {
+		const { chat, show } = createContext();
+
+		show("[a] first");
+		chat.addChild({ render: () => ["OTHER"], invalidate: () => {} });
+		show("[a] first");
+
+		expect(normalizeRenderedOutput(chat)).toBe("Warning: [a] first\nOTHER\n\n Warning: [a] first");
+	});
+
+	// A component that logs while rendering would otherwise cause the next frame, and so on.
+	test("neither repeats nor renders again for the same output", () => {
+		const { chat, requestRender, show } = createContext();
+
+		show("[a] retrying");
+		show("[a] retrying");
+
+		expect(normalizeRenderedOutput(chat)).toBe("Warning: [a] retrying");
+		expect(requestRender).toHaveBeenCalledTimes(1);
+	});
+
+	test("keeps the end of a flood", () => {
+		const { chat, show } = createContext();
+
+		for (let i = 0; i < 2000; i++) show(`[a] event ${i}`);
+
+		const rendered = normalizeRenderedOutput(chat);
+		expect(rendered.length).toBeLessThan(5000);
+		expect(rendered).toMatch(/^Warning: …/);
+		expect(rendered).toMatch(/\[a\] event 1998\n \[a\] event 1999$/);
+	});
+});
+
 describe("InteractiveMode.showManagedToolStatus", () => {
 	beforeAll(() => initTheme("dark"));
 
